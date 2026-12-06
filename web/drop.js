@@ -1101,7 +1101,7 @@ function openAdd() {
 function closeAdd() { invite = null; if (addSheet.open) addSheet.close(); }
 $('addBtn').addEventListener('click', openAdd);
 $('addClose').addEventListener('click', closeAdd);
-addSheet.addEventListener('close', () => { invite = null; stopScanner(); });
+addSheet.addEventListener('close', () => { invite = null; }); // the scanner has its own Close
 $('copyInvite').addEventListener('click', async () => {
   const url = await newLink();
   const note = 'Works once, for 24 hours. You can close Drop: when they open the link, you\'ll be asked to add them next time you open Drop.';
@@ -1156,7 +1156,8 @@ async function openScanner() {
   };
   tick();
 }
-$('scanBtn').addEventListener('click', openScanner);
+// The add-friend box is a pop-up the browser draws above everything, camera included: close it first
+$('scanBtn').addEventListener('click', () => { closeAdd(); openScanner(); });
 $('scanClose').addEventListener('click', stopScanner);
 
 // Storage protection: without it, the phone may wipe Drop (friends, received files) when space runs low
