@@ -376,6 +376,7 @@ async function logHistory(x) {
   list.push({ dir: x.dir, fid: x.fid, who: nameOf(friends[x.fid]) || x.fromName || 'Someone', n: x.meta.length,
     first: (x.meta[0] || {}).name || '', total: x.total, state: x.state, at: Date.now() });
   await idb.set('history', list.slice(-300));
+  if (tab === 'history') renderHistory();
 }
 function closePc(x) { try { x.ch && x.ch.close(); } catch (e) {} try { x.pc && x.pc.close(); } catch (e) {} x.pc = x.ch = null; }
 const nonce = (fi, ci) => { const b = new Uint8Array(12), v = new DataView(b.buffer); v.setUint32(0, fi); v.setUint32(4, Math.floor(ci / 2 ** 32)); v.setUint32(8, ci >>> 0); return b; };
@@ -435,6 +436,7 @@ async function startSend(f, fileList) {
       ...(fl.webkitRelativePath || fl.dropPath ? { path: String(fl.webkitRelativePath || fl.dropPath).slice(0, 400) } : {}) })),
       total: files.reduce((a, fl) => a + fl.size, 0), done: 0, chain: files.map(() => new Map()), at: Date.now(), speed: 0 };
     xfers.set(x.xid, x);
+    showTab('xfers'); // watch it go
     render();
     sendOffer(x);
     for (let i = 0; i < files.length; i++) { // one file at a time, so a stack of videos never piles up in memory
@@ -915,7 +917,14 @@ $('notifyBtn').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- page
 let toastTimer = null;
-function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4500); }
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text; t.hidden = false;
+  if (t.showPopover) { try { t.hidePopover(); } catch (e) {} try { t.showPopover(); } catch (e) {} } // re-shown = on top of the newest sheet
+  else { const open = [...document.querySelectorAll('dialog[open]')].pop(); (open || document.body).append(t); } // older browsers: inside the sheet
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; if (t.hidePopover) try { t.hidePopover(); } catch (e) {} }, 4500);
+}
 function buzz() { try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} }
 
 const STATE_TEXT = { asked: 'Wants to send you', connecting: 'Connecting…', waiting: 'Waiting', sending: 'Sending', receiving: 'Receiving',
@@ -971,21 +980,36 @@ function render() {
     list.append(li);
   }
   // transfers: a card is rebuilt only when its state changes; progress is updated in place
-  const xl = $('xfers');
-  const xs = [...xfers.values()].sort((a, b) => b.at - a.at);
-  $('noXfers').hidden = xs.length > 0;
+  // Incoming waiting for an answer come first, then the newest
+  const xs = [...xfers.values()].sort((a, b) => ((b.state === 'asked') - (a.state === 'asked')) || (b.at - a.at));
   for (const [xid, c] of cards) if (!xfers.has(xid)) { c.el.remove(); cards.delete(xid); }
-  xs.forEach((x, i) => {
-    const key = `${x.state}|${x.note}|${nameOf(friends[x.fid])}`;
-    let c = cards.get(x.xid);
-    if (!c || c.key !== key) {
-      const fresh = { key, el: card(x) };
-      if (c) c.el.replaceWith(fresh.el);
-      c = fresh; cards.set(x.xid, c);
-    }
-    if (xl.children[i] !== c.el) xl.insertBefore(c.el, xl.children[i] || null);
-    progress(x, c.el);
-  });
+  for (const dir of ['in', 'out']) {
+    const xl = $(dir === 'in' ? 'xIn' : 'xOut');
+    const mine = xs.filter(x => x.dir === dir);
+    $(dir === 'in' ? 'noIn' : 'noOut').hidden = mine.length > 0;
+    const live = mine.filter(x => !['done', 'declined', 'cancelled', 'failed'].includes(x.state)).length;
+    $(dir === 'in' ? 'inCount' : 'outCount').textContent = live ? `${live} active` : '';
+    mine.forEach((x, i) => {
+      const key = `${x.state}|${x.note}|${nameOf(friends[x.fid])}`;
+      let c = cards.get(x.xid);
+      if (!c || c.key !== key) {
+        const fresh = { key, el: card(x) };
+        if (c) c.el.replaceWith(fresh.el);
+        c = fresh; cards.set(x.xid, c);
+      }
+      if (xl.children[i] !== c.el) xl.insertBefore(c.el, xl.children[i] || null);
+      progress(x, c.el);
+    });
+  }
+  // Tab badge: how many need an answer, or are moving right now
+  const asked = xs.filter(x => x.state === 'asked').length;
+  const moving = xs.filter(x => ['connecting', 'sending', 'receiving', 'lost', 'waiting'].includes(x.state)).length;
+  const b = $('xBadge');
+  b.hidden = !(asked || moving);
+  b.textContent = asked || moving;
+  b.classList.toggle('ask', asked > 0);
+  // Someone wants to send us something: bring Transfers forward (once per offer)
+  for (const x of xs) if (x.state === 'asked' && !x.shown) { x.shown = true; if (!document.querySelector('dialog[open]')) showTab('xfers'); }
 }
 let friendsSig = '';
 const cards = new Map(); // xid -> { key, el }
@@ -1184,7 +1208,7 @@ async function renderStorage() {
 
 // Settings sheet
 const settingsSheet = $('settingsSheet');
-$('settingsBtn').addEventListener('click', () => { render(); renderPush(); askPersist(); renderPrefs(); renderHistory(); renderLockPref(); if (settingsSheet.showModal) settingsSheet.showModal(); else settingsSheet.setAttribute('open', ''); });
+$('settingsBtn').addEventListener('click', () => { render(); renderPush(); askPersist(); renderPrefs(); renderLockPref(); if (settingsSheet.showModal) settingsSheet.showModal(); else settingsSheet.setAttribute('open', ''); });
 $('settingsClose').addEventListener('click', () => settingsSheet.close());
 settingsSheet.addEventListener('click', e => { if (e.target === settingsSheet) settingsSheet.close(); });
 
@@ -1269,22 +1293,73 @@ function renderPrefs() {
     : isAndroid ? 'Received files go straight to the Download album (Gallery / Google Photos).' : 'Received files go straight to your Downloads folder.';
   $('prefAutoDelete').value = String(pref('autoDeleteH', 0));
 }
+// Theme: Auto / Light / Dark (theme-boot.js applies it before the page draws)
+function applyTheme(t) {
+  if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  else document.documentElement.removeAttribute('data-theme');
+  const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.setAttribute('content', dark ? '#16181C' : '#F2F3F5'); m.removeAttribute('media'); });
+}
+const themeNow = () => { try { return localStorage.getItem('drop-theme') || 'auto'; } catch (e) { return 'auto'; } };
+$('prefTheme').value = themeNow();
+$('prefTheme').addEventListener('change', e => { try { localStorage.setItem('drop-theme', e.target.value); } catch (err) {} applyTheme(e.target.value); });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(themeNow()));
+applyTheme(themeNow());
 $('prefAutoSave').addEventListener('change', e => setPref('autoSave', e.target.checked));
 $('prefAutoDelete').addEventListener('change', e => { setPref('autoDeleteH', Number(e.target.value) || 0); autoDelete().catch(() => {}); });
+var historyFilter = 'all';
 async function renderHistory() {
-  const list = ((await idb.get('history')) || []).slice().reverse();
-  const ul = $('historyList'); ul.textContent = '';
+  const all = ((await idb.get('history')) || []).slice().reverse();
+  const list = all.filter(h => historyFilter === 'all' || h.dir === historyFilter);
+  const box = $('historyList'); box.textContent = '';
   $('historyEmpty').hidden = list.length > 0;
-  $('historyClear').hidden = list.length === 0;
-  const word = { done: 'done', failed: 'failed', declined: 'declined', cancelled: 'cancelled' };
-  for (const h of list.slice(0, 50)) {
-    const li = el('li');
+  $('historyEmpty').textContent = all.length ? (historyFilter === 'in' ? 'Nothing received yet.' : 'Nothing sent yet.') : 'Nothing sent or received yet.';
+  $('historyClear').hidden = all.length === 0;
+  const word = { done: 'Done', failed: 'Failed', declined: 'Declined', cancelled: 'Cancelled' };
+  const today = new Date().toDateString(), yest = new Date(Date.now() - 864e5).toDateString();
+  let day = '', ul = null;
+  for (const h of list.slice(0, 200)) {
+    const d = new Date(h.at), ds = d.toDateString();
+    if (ds !== day) { // one group per day
+      day = ds;
+      box.append(el('p', 'h-day', ds === today ? 'Today' : ds === yest ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })));
+      ul = el('ul', 'h-list'); box.append(ul);
+    }
+    const f = friends[h.fid];
+    const li = el('li', 'h-item ' + h.state);
+    const av = el('span', 'avatar small');
+    av.textContent = (f && f.emoji) || ((f && nameOf(f)) || h.who || '?').trim().charAt(0).toUpperCase();
+    if (f && f.color) av.style.background = f.color;
+    const info = el('div', 'h-info');
     const what = h.n === 1 ? h.first : `${h.n} files`;
-    li.append(el('span', 'h-main', `${h.dir === 'out' ? '\u2191 To' : '\u2193 From'} ${nameOf(friends[h.fid]) || h.who}: ${what}`),
-      el('span', 'h-meta', `${fmtSize(h.total)} · ${word[h.state] || h.state} · ${new Date(h.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`));
+    info.append(el('span', 'h-main', `${h.dir === 'out' ? 'To' : 'From'} ${(f && nameOf(f)) || h.who}`),
+      el('span', 'h-what', what),
+      el('span', 'h-meta', `${fmtSize(h.total)} · ${word[h.state] || h.state} · ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
+    li.append(el('span', 'h-dir ' + h.dir, h.dir === 'out' ? '\u2191' : '\u2193'), av, info);
     ul.append(li);
   }
 }
+document.querySelectorAll('.chip[data-hf]').forEach(c => c.addEventListener('click', () => {
+  historyFilter = c.dataset.hf;
+  document.querySelectorAll('.chip[data-hf]').forEach(o => o.classList.toggle('on', o === c));
+  renderHistory();
+}));
+
+// ---------------------------------------------------------------- tabs: Friends, Transfers, History
+var tab = 'friends'; // var: render() can run before this line
+function showTab(name) {
+  tab = name;
+  for (const t of ['friends', 'xfers', 'history']) {
+    $('tab-' + t).hidden = t !== name;
+    const b = $('tabbtn-' + t);
+    b.classList.toggle('on', t === name); b.setAttribute('aria-selected', String(t === name));
+  }
+  try { sessionStorage.setItem('drop-tab', name); } catch (e) {}
+  if (name === 'history') renderHistory();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll('.tab[data-tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+try { const t = sessionStorage.getItem('drop-tab'); if (t && $('tab-' + t)) showTab(t); } catch (e) {}
 $('historyClear').addEventListener('click', async () => {
   if (!confirm('Clear the transfer history? (Files you received aren\u2019t touched.)')) return;
   await idb.set('history', []); renderHistory();
@@ -1457,7 +1532,7 @@ async function start() {
     await makeMe(cleanName($('setupName').value));
     $('setup').hidden = true;
   }
-  $('main').hidden = false;
+  $('main').hidden = false; $('tabs').hidden = false;
   if (!(await store.usable())) toast("This browser can't keep received files (private window?). You can still send.");
   askPersist();
   // Received files from an earlier visit stay listed until you save and clear them

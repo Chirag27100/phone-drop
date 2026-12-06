@@ -1,7 +1,7 @@
 // Drop service worker: opens instantly (and offline), lets Drop be installed, shows notifications
 // ("Chirag wants to send you 3 files"), streams saved files on laptops, and receives Share -> Drop.
-const CACHE = 'phone-drop-v1';
-const SHELL = ['/', '/drop.js', '/drop.css', '/store-worker.js', '/manifest.webmanifest',
+const CACHE = 'phone-drop-v2';
+const SHELL = ['/', '/drop.js', '/drop.css', '/theme-boot.js', '/store-worker.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
   '/vendor/mqtt-lite-1.0.js', '/vendor/qrcode-1.4.4.min.js'];
 
