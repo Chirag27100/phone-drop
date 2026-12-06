@@ -1790,21 +1790,47 @@ function swipeRow(li, inner) {
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.friend.open')) closeRows(); });
 
 // ---- Swipe left / right on the page: next / previous tab
+// Works anywhere on the screen (also the empty space under a short page); the page follows the finger.
 (() => {
-  let sx = null, sy = 0, st = 0;
-  const main = $('main');
-  main.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1 || e.target.closest('.quick, .friend, .chips, input, select, textarea')) { sx = null; return; }
-    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
-  }, { passive: true });
-  main.addEventListener('touchend', e => {
-    if (sx === null) return;
-    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+  let sx = null, sy = 0, st = 0, horiz = null, dx = 0, panel = null;
+  const blocked = t => t.closest('.quick, .friend, .chips, input, select, textarea, dialog, .dock, .scanner, .lock, .x-files, .x-actions');
+  document.addEventListener('touchstart', e => {
     sx = null;
-    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6 || Date.now() - st > 700) return;
-    const i = TABS.indexOf(tab) + (dx < 0 ? 1 : -1);
-    if (i >= 0 && i < TABS.length) { tap(); showTab(TABS[i]); }
+    if (e.touches.length !== 1 || $('main').hidden || document.querySelector('dialog[open]') || blocked(e.target)) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now(); horiz = null; dx = 0; panel = $('tab-' + tab);
   }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (sx === null) return;
+    const mx = e.touches[0].clientX - sx, my = e.touches[0].clientY - sy;
+    if (horiz === null) {
+      if (Math.abs(mx) < 10 && Math.abs(my) < 10) return;
+      horiz = Math.abs(mx) > Math.abs(my) * 1.3;
+      if (!horiz) { sx = null; return; }
+      panel.classList.remove('from-right', 'from-left'); panel.style.transition = 'none';
+    }
+    const i = TABS.indexOf(tab), edge = (mx > 0 && i === 0) || (mx < 0 && i === TABS.length - 1);
+    dx = edge ? mx * 0.25 : mx; // no tab that way: a little give, then it springs back
+    panel.style.transform = `translateX(${dx}px)`;
+    panel.style.opacity = String(1 - Math.min(Math.abs(dx) / 700, 0.3));
+  }, { passive: true });
+  const end = () => {
+    if (sx === null) return;
+    sx = null;
+    if (!horiz) return;
+    const p = panel, i = TABS.indexOf(tab) + (dx < 0 ? 1 : -1);
+    const flick = Date.now() - st < 300 && Math.abs(dx) > 30;
+    const go = (Math.abs(dx) > window.innerWidth * 0.22 || flick) && i >= 0 && i < TABS.length;
+    p.style.transition = 'transform .2s ease, opacity .2s ease';
+    if (go) {
+      p.style.transform = `translateX(${dx < 0 ? -70 : 70}px)`; p.style.opacity = '0';
+      setTimeout(() => { p.style.transition = p.style.transform = p.style.opacity = ''; tap(); showTab(TABS[i]); }, 130);
+    } else {
+      p.style.transform = ''; p.style.opacity = '';
+      setTimeout(() => { p.style.transition = ''; }, 220);
+    }
+  };
+  document.addEventListener('touchend', end, { passive: true });
+  document.addEventListener('touchcancel', end, { passive: true });
 })();
 
 // ---- Sheets: a grab handle, drag the top down to close, tap outside to close
