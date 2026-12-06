@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Drop">
+<meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16181C" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Drop</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="/drop.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="/icons/favicon-32.png" alt="">Drop</div>
+  <div class="top-right">
+    <span class="status"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
+    <button class="iconbtn gear" id="settingsBtn" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="unsupported" id="unsupported" hidden>This browser can't run Drop. Use a recent Safari, Chrome, Edge or Firefox.</p>
+
+  <!-- First visit: name this device -->
+  <section class="panel" id="setup" hidden>
+    <h1>Send photos and files to friends</h1>
+    <p>Full quality, phone to phone, end-to-end encrypted. Works between iPhone, Android and laptops.</p>
+    <form class="field" id="setupForm" autocomplete="off">
+      <input id="setupName" maxlength="40" placeholder="Name this device" aria-label="Name this device">
+      <button class="btn" type="submit">Continue</button>
+    </form>
+    <p class="hint">Your friends see this name.</p>
+  </section>
+
+  <section id="main" hidden>
+    <div class="row-head first">
+      <h2>Friends</h2>
+      <button class="btn" id="addBtn">Add friend</button>
+    </div>
+    <ul class="friends" id="friends"></ul>
+    <p class="empty" id="noFriends">No friends yet. Tap Add friend, then one of you shows a code and the other scans it.</p>
+
+    <h2>Transfers</h2>
+    <div id="xfers"></div>
+    <p class="empty" id="noXfers">Nothing sent or received yet.</p>
+  </section>
+</main>
+
+<!-- Photos & videos: naming HEIC, HEIF and HEVC/QuickTime asks iOS to hand over the originals, not converted copies -->
+<input type="file" id="pickMedia" multiple hidden accept="image/heic,image/heif,image/heic-sequence,image/jpeg,image/png,image/gif,image/webp,image/avif,image/*,video/quicktime,video/hevc,video/mp4,video/*">
+<input type="file" id="pick" multiple hidden>
+<input type="file" id="pickFolder" multiple hidden webkitdirectory>
+
+<!-- Files shared into Drop, or dropped on it: who gets them? -->
+<dialog class="sheet" id="pickFriendSheet" aria-labelledby="pickFriendTitle">
+  <div class="sheet-head">
+    <h2 id="pickFriendTitle">Send to…</h2>
+    <button class="iconbtn" id="pickFriendClose" aria-label="Close">×</button>
+  </div>
+  <p class="hint" id="pickFriendNote"></p>
+  <div class="sheet-actions" id="pickFriendList"></div>
+</dialog>
+
+<!-- App lock -->
+<div class="lock" id="lockScreen" hidden>
+  <div class="lock-box">
+    <img src="/icons/icon-192.png" alt="">
+    <h2>Drop is locked</h2>
+    <button class="btn" id="lockBio" type="button" hidden>Unlock</button>
+    <form class="field" id="lockPinForm" hidden autocomplete="off">
+      <input id="lockPin" type="password" inputmode="numeric" maxlength="12" placeholder="PIN" aria-label="PIN">
+      <button class="btn" type="submit">Unlock</button>
+    </form>
+    <p class="hint" id="lockNote"></p>
+  </div>
+</div>
+
+<dialog class="sheet" id="sendSheet" aria-labelledby="sendTitle">
+  <div class="sheet-head">
+    <h2 id="sendTitle">Send</h2>
+    <button class="iconbtn" id="sendClose" aria-label="Close">×</button>
+  </div>
+  <div class="sheet-actions">
+    <button class="btn" id="pickMediaBtn">Photos and videos</button>
+    <button class="btn quiet" id="pickFilesBtn">Files and documents</button>
+    <button class="btn quiet" id="pickFolderBtn" hidden>A whole folder</button>
+  </div>
+  <p class="hint">Sent as the originals, never converted. Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
+</dialog>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<!-- Settings: this device, notifications, tips -->
+<dialog class="sheet" id="settingsSheet" aria-labelledby="settingsTitle">
+  <div class="sheet-head">
+    <h2 id="settingsTitle">Settings</h2>
+    <button class="iconbtn" id="settingsClose" aria-label="Close">×</button>
+  </div>
+  <div class="me">
+    <div><small>This device</small><b id="meName"></b></div>
+    <button class="btn quiet" id="nameBtn">Rename</button>
+  </div>
+  <div class="notify" id="notify" hidden>
+    <div><b>Notifications</b><small id="notifyText"></small></div>
+    <button class="btn" id="notifyBtn">Turn on</button>
+  </div>
+  <div class="notify">
+    <div><b>Storage</b><small id="storageText">Checking…</small></div>
+  </div>
+  <label class="notify pref">
+    <div><b>Save received files automatically</b><small id="prefAutoSaveNote"></small></div>
+    <input type="checkbox" id="prefAutoSave">
+  </label>
+  <label class="notify pref">
+    <div><b>Clear received files from Drop</b><small>After they've been saved (your saved copies stay)</small></div>
+    <select id="prefAutoDelete">
+      <option value="0">Never</option>
+      <option value="1">After 1 hour</option>
+      <option value="24">After 1 day</option>
+      <option value="168">After 7 days</option>
+    </select>
+  </label>
+  <label class="notify pref">
+    <div><b>App lock</b><small id="lockPrefNote">Ask for Face ID, fingerprint or a PIN to open Drop</small></div>
+    <select id="prefLock">
+      <option value="off">Off</option>
+      <option value="bio">Face ID / fingerprint</option>
+      <option value="pin">PIN</option>
+    </select>
+  </label>
+  <form class="field" id="pinSetForm" hidden autocomplete="off">
+    <input id="pinSet" type="password" inputmode="numeric" maxlength="12" placeholder="New PIN (4 to 12 digits)" aria-label="New PIN">
+    <button class="btn" type="submit">Set PIN</button>
+  </form>
+  <div class="history">
+    <div class="h-head"><b>History</b><button class="btn quiet" id="historyClear" type="button" hidden>Clear</button></div>
+    <ul id="historyList"></ul>
+    <p class="hint" id="historyEmpty">Nothing sent or received yet.</p>
+  </div>
+  <div class="tips">
+    <p><b>Both devices need Drop open</b> while sending, with the screen on. With notifications on, a friend gets pinged when you send and their Drop is closed.</p>
+    <p><b>Next to each other?</b> Turn on Personal Hotspot on one phone and join it on the other: fastest, and it uses no mobile data. Far apart, any internet connection works.</p>
+    <p><b>Folders:</b> on iPhone, zip it first in the Files app (long-press → Compress), then send the zip.</p>
+    <p><b>Private:</b> files go straight from phone to phone, encrypted, and are checked on arrival. Nothing is stored on a server.</p>
+  </div>
+</dialog>
+
+<!-- A friend: nickname, emoji, colour, safety code -->
+<dialog class="sheet" id="friendSheet" aria-labelledby="friendTitle">
+  <div class="sheet-head">
+    <h2 id="friendTitle">Friend</h2>
+    <button class="iconbtn" id="friendClose" aria-label="Close">×</button>
+  </div>
+  <p class="hint">Their own name: <b id="friendTheirName"></b>. A nickname is only shown on this device.</p>
+  <div class="field single"><input id="friendNick" maxlength="40" placeholder="Nickname (e.g. Riya ❤️)" aria-label="Nickname"></div>
+  <p class="label">Emoji</p>
+  <div class="picks" id="friendEmoji"></div>
+  <p class="label">Colour</p>
+  <div class="picks" id="friendColor"></div>
+  <p class="label">Safety code</p>
+  <p class="code" id="friendCode"></p>
+  <p class="hint">Their phone shows a code for you too. If both show the same numbers, nobody intercepted your pairing.</p>
+  <div class="sheet-actions">
+    <button class="btn" id="friendSave" type="button">Save</button>
+    <button class="btn quiet danger" id="friendRemove" type="button">Remove friend</button>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="addSheet" aria-labelledby="addTitle">
+  <div class="sheet-head">
+    <h2 id="addTitle">Add a friend</h2>
+    <button class="iconbtn" id="addClose" aria-label="Close">×</button>
+  </div>
+  <p>One of you shows this code, the other taps <b>Scan their code</b> in Drop. Keep it on screen until it says they were added.</p>
+  <div class="qr" id="myQr"></div>
+  <p class="qr-name">This is <b id="myCodeName"></b></p>
+  <div class="sheet-actions">
+    <button class="btn" id="scanBtn">Scan their code</button>
+    <button class="btn quiet" id="copyInvite">Share a link instead</button>
+  </div>
+  <p class="hint">A shared link works once, for 24 hours, and you confirm before anyone is added. Only add people you trust: friends can send you files (you still accept each one).</p>
+</dialog>
+
+<div class="scanner" id="scanner" hidden>
+  <video id="cam" playsinline muted autoplay></video>
+  <div class="scan-ui">
+    <p id="scanMsg"></p>
+    <button class="btn" id="scanClose">Close</button>
+  </div>
+</div>
+
+<script src="/vendor/mqtt-lite-1.0.js"></script>
+<script src="/vendor/qrcode-1.4.4.min.js"></script>
+<script src="/drop.js"></script>
+</body>
+</html>
