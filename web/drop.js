@@ -918,9 +918,17 @@ $('notifyBtn').addEventListener('click', async () => {
 
 // ---------------------------------------------------------------- page
 let toastTimer = null;
+// A message bubble: a tick for good news, an alert for problems
+const BAD_TOAST = /^(couldn|can['’]t|that (code|link)|not |use \d|this browser can)|failed|isn['’]t valid|expired|blocked|didn['’]t answer|stopped accepting/i;
 function toast(text) {
   const t = $('toast');
-  t.textContent = text; t.hidden = false;
+  const bad = BAD_TOAST.test(text);
+  t.className = 'toast ' + (bad ? 'bad' : 'ok');
+  t.textContent = '';
+  const ic = el('span', 'toast-ic');
+  try { ic.innerHTML = svgOf(bad ? 'alert' : 'check'); } catch (e) {}
+  t.append(ic, el('span', 'toast-text', text));
+  t.hidden = false;
   if (t.showPopover) { try { t.hidePopover(); } catch (e) {} try { t.showPopover(); } catch (e) {} } // re-shown = on top of the newest sheet
   else { const open = [...document.querySelectorAll('dialog[open]')].pop(); (open || document.body).append(t); } // older browsers: inside the sheet
   clearTimeout(toastTimer);
@@ -1121,8 +1129,7 @@ const addSheet = $('addSheet');
 function openAdd() {
   invite = { token: rand(12), until: Date.now() + 10 * 60 * 1000 };
   try {
-    const qr = qrcode(0, 'M'); qr.addData(inviteUrl()); qr.make();
-    $('myQr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    $('myQr').innerHTML = qrSvg(inviteUrl());
   } catch (e) { $('myQr').textContent = 'QR code unavailable.'; }
   $('myCodeName').textContent = me.name;
   if (addSheet.showModal) addSheet.showModal(); else addSheet.setAttribute('open', '');
@@ -1171,7 +1178,7 @@ async function openScanner() {
           canvas.width = Math.round(cam.videoWidth * s); canvas.height = Math.round(cam.videoHeight * s);
           ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+          const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
           text = code && code.data;
         }
       } catch (e) {}
@@ -1569,11 +1576,32 @@ const ICONS = {
   file: '<path d="M6 3h8l4.5 4.5V21H6z"/><path d="M14 3v4.5h4.5"/>',
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
+  check: '<path d="m5.5 12.5 4 4 9-9"/>',
+  alert: '<path d="M12 7.5v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>',
   spark: '<path d="M12 3.5c.6 4.2 2.3 6 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5 4.2-.5 5.9-2.3 6.5-6.5z"/>',
 };
 const svgOf = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 function icon(name, cls = '') { const i = el('i', 'ic ' + cls); i.innerHTML = svgOf(name); return i; }
 document.querySelectorAll('[data-ic]').forEach(i => { i.innerHTML = svgOf(i.dataset.ic); });
+// QR code drawn our way: round dots, rounded corner markers, Drop's mark in the middle
+// (error correction M keeps it readable with the middle covered; round dots stay readable at this density)
+function qrSvg(text) {
+  const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+  const n = qr.getModuleCount(), q = 1, size = n + 2 * q;
+  const finder = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+  const L = Math.round(n * 0.2) | 1, lo = (n - L) / 2;               // the cleared middle
+  const mid = (r, c) => r >= lo - 0.5 && r < lo + L - 0.5 && c >= lo - 0.5 && c < lo + L - 0.5;
+  let dots = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (qr.isDark(r, c) && !finder(r, c) && !mid(r, c)) dots += `<circle cx="${c + q + 0.5}" cy="${r + q + 0.5}" r="0.43"/>`;
+  }
+  const eye = (r, c) => `<rect x="${c + q + 0.5}" y="${r + q + 0.5}" width="6" height="6" rx="1.9" fill="none" stroke="currentColor" stroke-width="1"/>`
+    + `<rect x="${c + q + 2}" y="${r + q + 2}" width="3" height="3" rx="0.9"/>`;
+  const m = lo + q - 0.2, ms = L + 0.4;
+  const logo = `<rect class="qr-logo" x="${m}" y="${m}" width="${ms}" height="${ms}" rx="${ms * 0.3}"/>`
+    + `<g transform="translate(${m + ms * 0.2} ${m + ms * 0.2}) scale(${(ms * 0.6) / 24})" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS.send}</g>`;
+  return `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="Your Drop code" fill="currentColor">${dots}${eye(0, 0)}${eye(0, n - 7)}${eye(n - 7, 0)}${logo}</svg>`;
+}
 function tap() { try { navigator.vibrate && navigator.vibrate(8); } catch (e) {} }
 
 function avatarOf(f, cls = 'avatar') {

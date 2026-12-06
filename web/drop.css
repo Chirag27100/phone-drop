@@ -293,15 +293,20 @@ div.lrow { cursor:default; }
 .sheet-actions { display:grid; gap:10px; margin:16px 0 0; }
 .sheet-actions .btn { height:54px; }
 .sheet .list.plain .lrow { padding:12px 0; }
-.qr { background:#fff; border-radius:var(--r-xl); padding:16px; width:min(270px, 100%); margin:6px auto 12px; }
+/* Your code: dots on a card, like a contact card */
+.qr { width:min(290px, 100%); margin:8px auto 14px; padding:22px; border-radius:30px; background:var(--card); color:var(--ink);
+  box-shadow:inset 0 0 0 1px var(--line); }
 .qr svg { display:block; width:100%; height:auto; }
-.qr-name { text-align:center; font-size:18px; }
+.qr .qr-logo { fill:var(--accent); }
+.qr-name { text-align:center; font-size:20px; font-weight:700; letter-spacing:-.02em; }
 @media (max-width:640px) {
   .sheet { width:100%; max-width:100%; margin:auto 0 0; border-radius:var(--r-xl) var(--r-xl) 0 0;
-    padding-bottom:calc(24px + env(safe-area-inset-bottom)); max-height:94vh; }
+    padding-bottom:calc(24px + env(safe-area-inset-bottom));
+    /* stop below the iPhone status bar (a Home Screen app draws under it) */
+    max-height:calc(100vh - env(safe-area-inset-top) - 14px); max-height:calc(100dvh - env(safe-area-inset-top) - 14px); }
   .sheet[open] { animation:sheetUp .34s cubic-bezier(.2,.8,.2,1); }
   @keyframes sheetUp { from { transform:translateY(100%); } }
-  .sheet.tall { height:94vh; }
+  .sheet.tall { height:calc(100vh - env(safe-area-inset-top) - 14px); height:calc(100dvh - env(safe-area-inset-top) - 14px); }
 }
 
 /* You and settings */
@@ -339,11 +344,17 @@ div.lrow { cursor:default; }
   padding:14px 16px; border-radius:var(--r-md); background:var(--card); box-shadow:inset 0 0 0 1px var(--line); }
 
 /* ---------------------------------------------------------------- toast, scanner, lock, drag */
-.toast { position:fixed; inset:auto; margin:0; border:0; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom) + 104px); z-index:60;
-  width:min(460px, calc(100% - 28px)); padding:14px 18px; border-radius:var(--r-md); background:var(--ink); color:var(--bg);
-  font-size:14.5px; font-weight:500; box-shadow:0 14px 34px rgba(0,0,0,.3); animation:toastIn .28s cubic-bezier(.2,.8,.2,1); }
+/* Message bubble: a card that drops in from the top, with a tick or an alert */
+.toast { position:fixed; inset:auto; margin:0; border:0; left:50%; transform:translateX(-50%); top:calc(env(safe-area-inset-top) + 12px); bottom:auto; z-index:60;
+  width:min(420px, calc(100% - 24px)); display:flex; align-items:center; gap:12px; padding:12px 18px 12px 12px; border-radius:24px;
+  background:var(--card); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line), 0 18px 44px rgba(0,0,0,.28);
+  font-size:14.5px; font-weight:500; line-height:1.35; animation:toastIn .38s cubic-bezier(.2,.9,.25,1.15); }
 .toast[hidden] { display:none; }
-@keyframes toastIn { from { opacity:0; transform:translate(-50%, 12px); } }
+.toast-ic { width:34px; height:34px; flex:none; border-radius:50%; display:grid; place-items:center; background:var(--ok-soft); color:var(--ok); }
+.toast-ic svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+.toast.bad .toast-ic { background:var(--bad-soft); color:var(--bad); }
+.toast-text { min-width:0; }
+@keyframes toastIn { from { opacity:0; transform:translate(-50%, -24px) scale(.96); } }
 
 .scanner { position:fixed; inset:0; z-index:30; background:#000; }
 .scanner[hidden] { display:none; }
@@ -365,9 +376,39 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
   color:var(--ink); font-size:20px; font-weight:650; pointer-events:none; }
 
 /* ---------------------------------------------------------------- laptops */
+/* Phones: the two columns of Home and Transfers fold into one list, in this order */
+.col { display:contents; }
+#tab-home .summary { order:1; } #needsCard { order:2; } .quickcard { order:3; } #forYou { order:4; }
+#tab-home .bento { order:5; } .friends-head { order:6; } #friends { order:7; } #noFriends { order:8; } #swipeHint { order:9; }
 @media (min-width:760px) {
   .top { padding:22px 28px 14px; }
   .wrap { padding-bottom:130px; }
-  .toast { bottom:calc(env(safe-area-inset-bottom) + 110px); }
+}
+/* Laptops: use the screen. A rail of round buttons on the left, wide pages, two columns. */
+@media (min-width:1000px) {
+  .top { padding:26px 48px 18px 128px; }
+  .title { font-size:34px; }
+  .wrap { max-width:1280px; padding:6px 48px 48px 128px; }
+  .dock { left:28px; top:50%; bottom:auto; transform:translateY(-50%); flex-direction:column; gap:14px; padding:12px 8px;
+    background:var(--card); box-shadow:inset 0 0 0 1px var(--line); }
+  .dock-send { order:-1; margin-bottom:6px; box-shadow:0 0 0 4px var(--card), 0 0 0 5.5px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 10px 28px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .badge { box-shadow:0 0 0 2.5px var(--card); }
+  .tabpanel.two { grid-template-columns:minmax(0, 1.25fr) minmax(0, 1fr); align-items:start; gap:22px; }
+  .tabpanel.two > .col { display:grid; gap:14px; align-content:start; min-width:0; }
+  #tab-xfers.two { grid-template-columns:1fr 1fr; }
+  .amount { font-size:64px; }
+  .fy-big b, .fy-big small { max-width:62%; }
+  .quick { flex-wrap:wrap; overflow:visible; margin:16px 0 0; padding:0; gap:20px; }
+  #tab-history { max-width:860px; }
+  .chips-row { margin-top:0; }
+  .toast { left:auto; right:32px; top:28px; transform:none; animation-name:toastInSide; }
+  @keyframes toastInSide { from { opacity:0; transform:translateY(-16px); } }
+  .hint.center { text-align:left; }
+}
+@media (min-width:1400px) {
+  .wrap { max-width:1360px; }
+  .tabpanel.two { grid-template-columns:minmax(0, 1.35fr) minmax(0, 1fr); gap:26px; }
 }
 .sheet .iconbtn:focus:not(:focus-visible), .sheet .iconbtn:focus { outline:none; }
+@media (min-width:1000px) { .setup { max-width:560px; margin:40px auto 0; } }

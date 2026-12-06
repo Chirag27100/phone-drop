@@ -45,7 +45,8 @@
 
   <section id="main" hidden>
     <!-- ============================================================ Home -->
-    <div class="tabpanel" id="tab-home" role="tabpanel" aria-labelledby="tabbtn-home">
+    <div class="tabpanel two" id="tab-home" role="tabpanel" aria-labelledby="tabbtn-home">
+      <div class="col col-a">
       <!-- Summary: big number, the latest two transfers, and the main action -->
       <div class="card summary">
         <p class="label" id="sumLabel">Shared this month</p>
@@ -65,11 +66,21 @@
       </button>
 
       <!-- Quick send -->
-      <div class="card">
+      <div class="card quickcard">
         <p class="label">Quick send</p>
         <div class="quick" id="quick"></div>
       </div>
 
+      <!-- Friends -->
+      <div class="sec-head friends-head">
+        <p class="label">Friends</p>
+        <button class="link" id="addBtn" type="button"><i class="ic" data-ic="plus"></i>Add</button>
+      </div>
+      <ul class="card list friends" id="friends"></ul>
+      <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
+      <p class="hint swipe-hint" id="swipeHint" hidden>Swipe a friend to the left to edit or remove them.</p>
+      </div>
+      <div class="col col-b">
       <!-- Things for you: one at a time, each can be dismissed -->
       <div id="forYou"></div>
 
@@ -91,29 +102,26 @@
         </button>
       </div>
 
-      <!-- Friends -->
-      <div class="sec-head">
-        <p class="label">Friends</p>
-        <button class="link" id="addBtn" type="button"><i class="ic" data-ic="plus"></i>Add</button>
       </div>
-      <ul class="card list friends" id="friends"></ul>
-      <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
-      <p class="hint swipe-hint" id="swipeHint" hidden>Swipe a friend to the left to edit or remove them.</p>
     </div>
 
     <!-- ============================================================ Transfers -->
-    <div class="tabpanel" id="tab-xfers" role="tabpanel" aria-labelledby="tabbtn-xfers" hidden>
+    <div class="tabpanel two" id="tab-xfers" role="tabpanel" aria-labelledby="tabbtn-xfers" hidden>
+      <div class="col">
       <div class="sec-head first"><p class="label">Incoming</p><span class="count" id="inCount"></span></div>
       <div class="xlist" id="xIn"></div>
       <div class="card quietcard" id="noIn">
         <span class="round"><i class="ic" data-ic="down"></i></span>
         <span class="row-text"><b>Nothing coming in</b><small>When a friend sends you something, it shows up here to accept.</small></span>
       </div>
-      <div class="sec-head"><p class="label">Outgoing</p><span class="count" id="outCount"></span></div>
+      </div>
+      <div class="col">
+      <div class="sec-head first"><p class="label">Outgoing</p><span class="count" id="outCount"></span></div>
       <div class="xlist" id="xOut"></div>
       <div class="card quietcard" id="noOut">
         <span class="round"><i class="ic" data-ic="send"></i></span>
-        <span class="row-text"><b>Nothing going out</b><small>Tap the send button below to send photos, videos or files.</small></span>
+        <span class="row-text"><b>Nothing going out</b><small>Tap the round send button to send photos, videos or files.</small></span>
+      </div>
       </div>
     </div>
 
