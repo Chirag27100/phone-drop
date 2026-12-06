@@ -7,8 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Drop">
-<meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#16181C" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4F4F6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0A0A0C" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <title>Drop</title>
@@ -19,13 +19,12 @@
 <link rel="stylesheet" href="/drop.css">
 </head>
 <body>
+<!-- Big page title on the left, status and you on the right -->
 <header class="top">
-  <div class="brand"><img src="/icons/favicon-32.png" alt="">Drop</div>
+  <h1 class="title" id="pageTitle">Drop</h1>
   <div class="top-right">
-    <span class="status"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
-    <button class="iconbtn gear" id="settingsBtn" aria-label="Settings" title="Settings">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
-    </button>
+    <span class="status" id="statusPill"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
+    <button class="me-btn gear" id="settingsBtn" aria-label="You and settings" title="You and settings"><span id="meInitial">·</span></button>
   </div>
 </header>
 
@@ -33,9 +32,10 @@
   <p class="unsupported" id="unsupported" hidden>This browser can't run Drop. Use a recent Safari, Chrome, Edge or Firefox.</p>
 
   <!-- First visit: name this device -->
-  <section class="panel" id="setup" hidden>
-    <h1>Send photos and files to friends</h1>
-    <p>Full quality, phone to phone, end-to-end encrypted. Works between iPhone, Android and laptops.</p>
+  <section class="card setup" id="setup" hidden>
+    <span class="art art-send" aria-hidden="true"></span>
+    <p class="big">Send photos and files to friends</p>
+    <p class="muted">Full quality, phone to phone, end-to-end encrypted. Works between iPhone, Android and laptops.</p>
     <form class="field" id="setupForm" autocomplete="off">
       <input id="setupName" maxlength="40" placeholder="Name this device" aria-label="Name this device">
       <button class="btn" type="submit">Continue</button>
@@ -44,56 +44,115 @@
   </section>
 
   <section id="main" hidden>
-    <!-- Friends -->
-    <div class="tabpanel" id="tab-friends" role="tabpanel" aria-labelledby="tabbtn-friends">
-      <div class="row-head first">
-        <h2>Friends</h2>
-        <button class="btn" id="addBtn">Add friend</button>
+    <!-- ============================================================ Home -->
+    <div class="tabpanel" id="tab-home" role="tabpanel" aria-labelledby="tabbtn-home">
+      <!-- Summary: big number, the latest two transfers, and the main action -->
+      <div class="card summary">
+        <p class="label" id="sumLabel">Shared this month</p>
+        <p class="amount" id="sumAmount">0 MB</p>
+        <ul class="recent" id="recent"></ul>
+        <button class="strip" id="heroSend" type="button">
+          <i class="strip-ic ic" data-ic="send"></i>
+          <span><b>Send files</b><small>Photos, videos, anything. Full quality, straight to a friend.</small></span>
+        </button>
       </div>
-      <ul class="friends" id="friends"></ul>
-      <p class="empty" id="noFriends">No friends yet. Tap Add friend, then one of you shows a code and the other scans it.</p>
+
+      <!-- Someone is waiting for an answer -->
+      <button class="card needs" id="needsCard" type="button" hidden>
+        <span class="round accent"><i class="ic" data-ic="down"></i></span>
+        <span class="row-text"><b id="needsTitle"></b><small id="needsSub">Tap to accept or decline</small></span>
+        <i class="ic chev" data-ic="chev"></i>
+      </button>
+
+      <!-- Quick send -->
+      <div class="card">
+        <p class="label">Quick send</p>
+        <div class="quick" id="quick"></div>
+      </div>
+
+      <!-- Things for you: one at a time, each can be dismissed -->
+      <div id="forYou"></div>
+
+      <!-- Tiles -->
+      <div class="bento">
+        <button class="card tile" id="tileOnline" type="button">
+          <p class="label">Friends online</p><p class="value" id="tOnline">0</p>
+          <span class="art art-dots" aria-hidden="true"></span>
+        </button>
+        <button class="card tile tall" id="tileReceived" type="button">
+          <p class="label">Received</p><p class="value" id="tReceived">0 MB</p>
+          <span class="art art-ring" aria-hidden="true"></span>
+        </button>
+        <button class="card tile" id="tileSent" type="button">
+          <p class="label">Sent</p><p class="value" id="tSent">0 MB</p>
+        </button>
+        <button class="card tile" id="tileAdd" type="button">
+          <p class="label">Invite</p><p class="value">Add a friend</p>
+        </button>
+      </div>
+
+      <!-- Friends -->
+      <div class="sec-head">
+        <p class="label">Friends</p>
+        <button class="link" id="addBtn" type="button"><i class="ic" data-ic="plus"></i>Add</button>
+      </div>
+      <ul class="card list friends" id="friends"></ul>
+      <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
+      <p class="hint swipe-hint" id="swipeHint" hidden>Swipe a friend to the left to edit or remove them.</p>
     </div>
 
-    <!-- Transfers going on now: incoming and outgoing apart -->
+    <!-- ============================================================ Transfers -->
     <div class="tabpanel" id="tab-xfers" role="tabpanel" aria-labelledby="tabbtn-xfers" hidden>
-      <div class="row-head first"><h2>Incoming</h2><span class="count" id="inCount"></span></div>
+      <div class="sec-head first"><p class="label">Incoming</p><span class="count" id="inCount"></span></div>
       <div class="xlist" id="xIn"></div>
-      <p class="empty" id="noIn">Nothing coming in. When a friend sends you something, it shows up here to accept.</p>
-      <div class="row-head"><h2>Outgoing</h2><span class="count" id="outCount"></span></div>
+      <div class="card quietcard" id="noIn">
+        <span class="round"><i class="ic" data-ic="down"></i></span>
+        <span class="row-text"><b>Nothing coming in</b><small>When a friend sends you something, it shows up here to accept.</small></span>
+      </div>
+      <div class="sec-head"><p class="label">Outgoing</p><span class="count" id="outCount"></span></div>
       <div class="xlist" id="xOut"></div>
-      <p class="empty" id="noOut">Nothing going out. Tap Send next to a friend to send photos, videos or files.</p>
+      <div class="card quietcard" id="noOut">
+        <span class="round"><i class="ic" data-ic="send"></i></span>
+        <span class="row-text"><b>Nothing going out</b><small>Tap the send button below to send photos, videos or files.</small></span>
+      </div>
     </div>
 
-    <!-- Everything sent and received before -->
+    <!-- ============================================================ History -->
     <div class="tabpanel" id="tab-history" role="tabpanel" aria-labelledby="tabbtn-history" hidden>
-      <div class="row-head first">
-        <h2>History</h2>
-        <button class="btn quiet small" id="historyClear" type="button" hidden>Clear</button>
-      </div>
-      <div class="chips" role="group" aria-label="Show">
-        <button class="chip on" data-hf="all" type="button">All</button>
-        <button class="chip" data-hf="in" type="button">Received</button>
-        <button class="chip" data-hf="out" type="button">Sent</button>
+      <div class="chips-row">
+        <div class="chips" role="group" aria-label="Show">
+          <button class="chip on" data-hf="all" type="button">All</button>
+          <button class="chip" data-hf="in" type="button">Received</button>
+          <button class="chip" data-hf="out" type="button">Sent</button>
+        </div>
+        <button class="link" id="historyClear" type="button" hidden>Clear</button>
       </div>
       <div id="historyList"></div>
-      <p class="empty" id="historyEmpty">Nothing sent or received yet.</p>
-      <p class="hint">Only a record of who, what and when is kept, on this device. Files themselves are never stored anywhere else.</p>
+      <div class="card quietcard" id="historyEmpty">
+        <span class="round"><i class="ic" data-ic="clock"></i></span>
+        <span class="row-text"><b>Nothing yet</b><small>Everything you send and receive is listed here.</small></span>
+      </div>
+      <p class="hint center">Only a record of who, what and when is kept, on this device. The files themselves are never stored anywhere else.</p>
     </div>
   </section>
 </main>
 
-<nav class="tabs" id="tabs" role="tablist" hidden>
-  <button class="tab on" id="tabbtn-friends" data-tab="friends" role="tab" aria-selected="true" aria-controls="tab-friends">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5c2.4 0 4 1.5 4.5 4"/></svg>
-    <span>Friends</span>
+<!-- Dock: round buttons, the big one in the middle sends -->
+<nav class="dock" id="tabs" role="tablist" hidden>
+  <button class="tab on" id="tabbtn-home" data-tab="home" role="tab" aria-selected="true" aria-controls="tab-home" aria-label="Home" title="Home">
+    <i class="ic" data-ic="home"></i>
   </button>
-  <button class="tab" id="tabbtn-xfers" data-tab="xfers" role="tab" aria-selected="false" aria-controls="tab-xfers">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v14M3.5 14.5 7 18l3.5-3.5M17 20V6M13.5 9.5 17 6l3.5 3.5"/></svg>
-    <span>Transfers</span><i class="badge" id="xBadge" hidden></i>
+  <button class="tab" id="tabbtn-xfers" data-tab="xfers" role="tab" aria-selected="false" aria-controls="tab-xfers" aria-label="Transfers" title="Transfers">
+    <i class="ic" data-ic="xfer"></i><i class="badge" id="xBadge" hidden></i>
   </button>
-  <button class="tab" id="tabbtn-history" data-tab="history" role="tab" aria-selected="false" aria-controls="tab-history">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
-    <span>History</span>
+  <button class="dock-send" id="dockSend" type="button" aria-label="Send files" title="Send files">
+    <i class="ic" data-ic="send"></i>
+  </button>
+  <button class="tab" id="tabbtn-history" data-tab="history" role="tab" aria-selected="false" aria-controls="tab-history" aria-label="History" title="History">
+    <i class="ic" data-ic="clock"></i>
+  </button>
+  <button class="tab" id="dockMe" type="button" aria-label="You and settings" title="You and settings">
+    <i class="ic" data-ic="menu"></i>
   </button>
 </nav>
 
@@ -102,14 +161,14 @@
 <input type="file" id="pick" multiple hidden>
 <input type="file" id="pickFolder" multiple hidden webkitdirectory>
 
-<!-- Files shared into Drop, or dropped on it: who gets them? -->
+<!-- Who gets them? (Send button, files shared into Drop, or dropped on it) -->
 <dialog class="sheet" id="pickFriendSheet" aria-labelledby="pickFriendTitle">
   <div class="sheet-head">
     <h2 id="pickFriendTitle">Send to…</h2>
     <button class="iconbtn" id="pickFriendClose" aria-label="Close">×</button>
   </div>
   <p class="hint" id="pickFriendNote"></p>
-  <div class="sheet-actions" id="pickFriendList"></div>
+  <div class="list plain" id="pickFriendList"></div>
 </dialog>
 
 <!-- App lock -->
@@ -131,70 +190,128 @@
     <h2 id="sendTitle">Send</h2>
     <button class="iconbtn" id="sendClose" aria-label="Close">×</button>
   </div>
-  <div class="sheet-actions">
-    <button class="btn" id="pickMediaBtn">Photos and videos</button>
-    <button class="btn quiet" id="pickFilesBtn">Files and documents</button>
-    <button class="btn quiet" id="pickFolderBtn" hidden>A whole folder</button>
+  <div class="list plain">
+    <button class="lrow" id="pickMediaBtn" type="button"><span class="round accent"><i class="ic" data-ic="image"></i></span><span class="row-text"><b>Photos and videos</b><small>The originals, never converted</small></span></button>
+    <button class="lrow" id="pickFilesBtn" type="button"><span class="round"><i class="ic" data-ic="file"></i></span><span class="row-text"><b>Files and documents</b><small>PDFs, zips, anything</small></span></button>
+    <button class="lrow" id="pickFolderBtn" type="button" hidden><span class="round"><i class="ic" data-ic="folder"></i></span><span class="row-text"><b>A whole folder</b><small>Keeps the folders inside</small></span></button>
   </div>
-  <p class="hint">Sent as the originals, never converted. Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
+  <p class="hint">Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden></div>
 
-<!-- Settings: this device, notifications, tips -->
-<dialog class="sheet" id="settingsSheet" aria-labelledby="settingsTitle">
+<!-- You and settings: profile, two tiles, a plain list; each row opens its own page -->
+<dialog class="sheet tall" id="settingsSheet" aria-labelledby="settingsTitle">
   <div class="sheet-head">
-    <h2 id="settingsTitle">Settings</h2>
+    <button class="iconbtn back" id="settingsBack" aria-label="Back" hidden><i class="ic" data-ic="back"></i></button>
+    <h2 id="settingsTitle"></h2>
     <button class="iconbtn" id="settingsClose" aria-label="Close">×</button>
   </div>
-  <div class="me">
-    <div><small>This device</small><b id="meName"></b></div>
-    <button class="btn quiet" id="nameBtn">Rename</button>
+
+  <div class="spage" id="setMain">
+    <div class="card profile">
+      <span class="avatar big" id="meAvatar"></span>
+      <b class="p-name" id="meName"></b>
+      <small class="p-sub" id="meSince">This device</small>
+      <button class="strip" id="nameBtn" type="button">
+        <i class="strip-ic ic" data-ic="pen"></i>
+        <span><b>Rename this device</b><small>Your friends see this name</small></span>
+      </button>
+    </div>
+    <div class="bento two">
+      <button class="card tile" id="setAdd" type="button">
+        <span class="round green"><i class="ic" data-ic="userplus"></i></span>
+        <b>Add a friend</b><small>Show or scan a code</small>
+      </button>
+      <a class="card tile" href="https://pocket-remote-cg.netlify.app/" target="_blank" rel="noopener">
+        <span class="round blue"><i class="ic" data-ic="mouse"></i></span>
+        <b>Phone Remote</b><small>Your phone as the mouse</small>
+      </a>
+    </div>
+    <p class="label list-label">Settings</p>
+    <div class="list plain">
+      <button class="lrow" data-page="setApp" type="button"><i class="ic" data-ic="sliders"></i><span class="row-text"><b>App settings</b><small id="appSub">Theme, app lock</small></span></button>
+      <button class="lrow" data-page="setNotify" type="button"><i class="ic" data-ic="bell"></i><span class="row-text"><b>Notifications</b><small id="notifySub"></small></span></button>
+      <button class="lrow" data-page="setFiles" type="button"><i class="ic" data-ic="down"></i><span class="row-text"><b>Received files</b><small id="filesSub">Saving and clearing</small></span></button>
+      <button class="lrow" data-page="setStorage" type="button"><i class="ic" data-ic="box"></i><span class="row-text"><b>Storage</b><small id="storageSub"></small></span></button>
+      <button class="lrow" data-page="setHow" type="button"><i class="ic" data-ic="book"></i><span class="row-text"><b>How Drop works</b><small>Sending, hotspot, folders, privacy</small></span></button>
+    </div>
   </div>
-  <div class="notify" id="notify" hidden>
-    <div><b>Notifications</b><small id="notifyText"></small></div>
-    <button class="btn" id="notifyBtn">Turn on</button>
+
+  <div class="spage" id="setApp" data-title="App settings" hidden>
+    <div class="list plain">
+      <div class="lrow">
+        <span class="round"><i class="ic" data-ic="palette"></i></span>
+        <span class="row-text"><b>App theme</b><small id="themeSub">System default</small></span>
+      </div>
+      <div class="seg" id="themeSeg" role="group" aria-label="Theme">
+        <button type="button" data-theme-val="auto">System</button>
+        <button type="button" data-theme-val="light">Light</button>
+        <button type="button" data-theme-val="dark">Dark</button>
+      </div>
+      <label class="lrow">
+        <span class="round"><i class="ic" data-ic="lock"></i></span>
+        <span class="row-text"><b>App lock</b><small id="lockPrefNote">Ask for Face ID, fingerprint or a PIN to open Drop</small></span>
+        <select id="prefLock">
+          <option value="off">Off</option>
+          <option value="bio">Face ID / fingerprint</option>
+          <option value="pin">PIN</option>
+        </select>
+      </label>
+      <form class="field" id="pinSetForm" hidden autocomplete="off">
+        <input id="pinSet" type="password" inputmode="numeric" maxlength="12" placeholder="New PIN (4 to 12 digits)" aria-label="New PIN">
+        <button class="btn" type="submit">Set PIN</button>
+      </form>
+    </div>
   </div>
-  <label class="notify pref">
-    <div><b>Theme</b><small>Auto follows this device's own light or dark setting</small></div>
-    <select id="prefTheme">
-      <option value="auto">Auto</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
-  </label>
-  <div class="notify">
-    <div><b>Storage</b><small id="storageText">Checking…</small></div>
+
+  <div class="spage" id="setNotify" data-title="Notifications" hidden>
+    <div class="list plain">
+      <div class="lrow" id="notify">
+        <span class="round"><i class="ic" data-ic="bell"></i></span>
+        <span class="row-text"><b>Pings from friends</b><small id="notifyText"></small></span>
+        <button class="btn small" id="notifyBtn" type="button">Turn on</button>
+      </div>
+    </div>
+    <p class="hint">A ping only carries a friend's id and how many files. Their name comes from your own friends list, on this device.</p>
   </div>
-  <label class="notify pref">
-    <div><b>Save received files automatically</b><small id="prefAutoSaveNote"></small></div>
-    <input type="checkbox" id="prefAutoSave">
-  </label>
-  <label class="notify pref">
-    <div><b>Clear received files from Drop</b><small>After they've been saved (your saved copies stay)</small></div>
-    <select id="prefAutoDelete">
-      <option value="0">Never</option>
-      <option value="1">After 1 hour</option>
-      <option value="24">After 1 day</option>
-      <option value="168">After 7 days</option>
-    </select>
-  </label>
-  <label class="notify pref">
-    <div><b>App lock</b><small id="lockPrefNote">Ask for Face ID, fingerprint or a PIN to open Drop</small></div>
-    <select id="prefLock">
-      <option value="off">Off</option>
-      <option value="bio">Face ID / fingerprint</option>
-      <option value="pin">PIN</option>
-    </select>
-  </label>
-  <form class="field" id="pinSetForm" hidden autocomplete="off">
-    <input id="pinSet" type="password" inputmode="numeric" maxlength="12" placeholder="New PIN (4 to 12 digits)" aria-label="New PIN">
-    <button class="btn" type="submit">Set PIN</button>
-  </form>
-  <div class="tips">
-    <p><b>Both devices need Drop open</b> while sending, with the screen on. With notifications on, a friend gets pinged when you send and their Drop is closed.</p>
-    <p><b>Next to each other?</b> Turn on Personal Hotspot on one phone and join it on the other: fastest, and it uses no mobile data. Far apart, any internet connection works.</p>
-    <p><b>Folders:</b> on iPhone, zip it first in the Files app (long-press → Compress), then send the zip.</p>
-    <p><b>Private:</b> files go straight from phone to phone, encrypted, and are checked on arrival. Nothing is stored on a server.</p>
+
+  <div class="spage" id="setFiles" data-title="Received files" hidden>
+    <div class="list plain">
+      <label class="lrow">
+        <span class="round"><i class="ic" data-ic="down"></i></span>
+        <span class="row-text"><b>Save automatically</b><small id="prefAutoSaveNote"></small></span>
+        <input type="checkbox" class="switch" id="prefAutoSave">
+      </label>
+      <label class="lrow">
+        <span class="round"><i class="ic" data-ic="timer"></i></span>
+        <span class="row-text"><b>Clear from Drop</b><small>After they've been saved. Your saved copies stay.</small></span>
+        <select id="prefAutoDelete">
+          <option value="0">Never</option>
+          <option value="1">After 1 hour</option>
+          <option value="24">After 1 day</option>
+          <option value="168">After 7 days</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="spage" id="setStorage" data-title="Storage" hidden>
+    <div class="list plain">
+      <div class="lrow">
+        <span class="round"><i class="ic" data-ic="box"></i></span>
+        <span class="row-text"><b>On this device</b><small id="storageText">Checking…</small></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="spage" id="setHow" data-title="How Drop works" hidden>
+    <div class="list plain tips">
+      <div class="lrow"><span class="round"><i class="ic" data-ic="send"></i></span><span class="row-text"><b>Both devices need Drop open</b><small>While sending, with the screen on. With notifications on, a friend gets pinged when you send and their Drop is closed.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="wifi"></i></span><span class="row-text"><b>Next to each other?</b><small>Turn on Personal Hotspot on one phone and join it on the other: fastest, and it uses no mobile data. Far apart, any internet connection works.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="folder"></i></span><span class="row-text"><b>Folders</b><small>On iPhone, zip it first in the Files app (long-press → Compress), then send the zip. On a laptop, drag the folder onto Drop.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="shield"></i></span><span class="row-text"><b>Private</b><small>Files go straight from phone to phone, encrypted, and are checked on arrival. Nothing is stored on a server.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="qr"></i></span><span class="row-text"><b>Safety code</b><small>Tap a friend's avatar and compare the code with theirs. The same numbers mean nobody got between you when you paired.</small></span></div>
+    </div>
   </div>
 </dialog>
 
@@ -224,9 +341,9 @@
     <h2 id="addTitle">Add a friend</h2>
     <button class="iconbtn" id="addClose" aria-label="Close">×</button>
   </div>
-  <p>One of you shows this code, the other taps <b>Scan their code</b> in Drop. Keep it on screen until it says they were added.</p>
   <div class="qr" id="myQr"></div>
-  <p class="qr-name">This is <b id="myCodeName"></b></p>
+  <p class="qr-name"><b id="myCodeName"></b></p>
+  <p class="hint center">One of you shows this code, the other taps <b>Scan their code</b>. Keep it on screen until it says they were added.</p>
   <div class="sheet-actions">
     <button class="btn" id="scanBtn">Scan their code</button>
     <button class="btn quiet" id="copyInvite">Share a link instead</button>

@@ -376,6 +376,7 @@ async function logHistory(x) {
   list.push({ dir: x.dir, fid: x.fid, who: nameOf(friends[x.fid]) || x.fromName || 'Someone', n: x.meta.length,
     first: (x.meta[0] || {}).name || '', total: x.total, state: x.state, at: Date.now() });
   await idb.set('history', list.slice(-300));
+  histCache = list.slice(-300); renderHome();
   if (tab === 'history') renderHistory();
 }
 function closePc(x) { try { x.ch && x.ch.close(); } catch (e) {} try { x.pc && x.pc.close(); } catch (e) {} x.pc = x.ch = null; }
@@ -955,11 +956,9 @@ function render() {
   } else fs.length = 0;
   for (const f of fs) {
     const li = el('li', 'friend');
-    const dot = el('span', 'avatar');
-    dot.textContent = f.emoji || nameOf(f).trim().charAt(0).toUpperCase() || '?';
-    if (f.color) dot.style.background = f.color;
-    if (online(f.id)) dot.classList.add('online');
-    dot.title = online(f.id) ? 'Has Drop open' : 'Not open right now';
+    const inner = el('div', 'f-inner');
+    const dot = avatarOf(f);
+    dot.title = 'Nickname, colour and safety code';
     const info = el('div', 'who');
     info.title = 'Nickname, colour and safety code';
     info.addEventListener('click', () => openFriend(f));
@@ -967,16 +966,21 @@ function render() {
     const until = f.hello && new Date(f.hello.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     const pending = !f.hello ? 'Waiting for them to confirm…'
       : f.hello.until < Date.now() ? 'The link expired. Ask them for a new one.'
-      : f.hello.link ? `Waiting for them to open Drop and accept (until ${until})` : 'Waiting for them to confirm…';
-    const reach = f.push ? 'gets notifications' : "can't be pinged yet";
-    info.append(el('b', '', nameOf(f)), el('small', '', !f.confirmed ? pending : online(f.id) ? `Has Drop open · ${reach}` : `Not open right now · ${reach}`));
-    const send = el('button', 'btn', 'Send');
+      : f.hello.link ? `Waiting for them to accept (until ${until})` : 'Waiting for them to confirm…';
+    const on = f.confirmed && online(f.id);
+    info.append(el('b', '', nameOf(f)), el('small', on ? 'ok' : '', !f.confirmed ? pending : on ? 'Has Drop open' : (f.push ? 'Not open · gets a ping' : "Not open · can't be pinged yet")));
+    const send = el('button', 'btn small', 'Send');
     send.disabled = !f.confirmed;
     send.addEventListener('click', () => openSend(f));
-    const more = el('button', 'iconbtn', '×');
-    more.setAttribute('aria-label', `Remove ${f.name}`);
-    more.addEventListener('click', () => removeFriend(f));
-    li.append(dot, info, send, more);
+    inner.append(dot, info, send);
+    const acts = el('div', 'f-actions');
+    const ed = el('button', 'edit'); ed.type = 'button'; ed.append(icon('pen'), el('span', '', 'Edit'));
+    const del = el('button', 'del'); del.type = 'button'; del.append(icon('trash'), el('span', '', 'Remove'));
+    ed.addEventListener('click', () => { closeRows(); openFriend(f); });
+    del.addEventListener('click', () => { closeRows(); removeFriend(f); });
+    acts.append(ed, del);
+    li.append(acts, inner);
+    swipeRow(li, inner);
     list.append(li);
   }
   // transfers: a card is rebuilt only when its state changes; progress is updated in place
@@ -1010,6 +1014,7 @@ function render() {
   b.classList.toggle('ask', asked > 0);
   // Someone wants to send us something: bring Transfers forward (once per offer)
   for (const x of xs) if (x.state === 'asked' && !x.shown) { x.shown = true; if (!document.querySelector('dialog[open]')) showTab('xfers'); }
+  renderHome();
 }
 let friendsSig = '';
 const cards = new Map(); // xid -> { key, el }
@@ -1204,13 +1209,18 @@ async function renderStorage() {
     : (isIOS ? 'Not protected yet. Add Drop to your Home Screen and open it from there, so iOS keeps its data.'
       : 'Not protected: when the phone is low on space it may clear Drop\u2019s friends and received files. Install Drop (\u22ee \u2192 Add to Home screen) and turn on notifications, then reopen it.'))
     + room;
+  if ($('storageSub')) $('storageSub').textContent = persisted ? 'Protected' : 'Not protected yet';
 }
 
 // Settings sheet
 const settingsSheet = $('settingsSheet');
-$('settingsBtn').addEventListener('click', () => { render(); renderPush(); askPersist(); renderPrefs(); renderLockPref(); if (settingsSheet.showModal) settingsSheet.showModal(); else settingsSheet.setAttribute('open', ''); });
+function openSettings() {
+  render(); renderPush(); askPersist(); renderPrefs(); renderLockPref(); renderThemeSeg(); renderSetSubs();
+  setPage('setMain');
+  if (settingsSheet.showModal) settingsSheet.showModal(); else settingsSheet.setAttribute('open', '');
+}
+$('settingsBtn').addEventListener('click', openSettings);
 $('settingsClose').addEventListener('click', () => settingsSheet.close());
-settingsSheet.addEventListener('click', e => { if (e.target === settingsSheet) settingsSheet.close(); });
 
 // Name
 $('nameBtn').addEventListener('click', async () => {
@@ -1298,11 +1308,20 @@ function applyTheme(t) {
   if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
   else document.documentElement.removeAttribute('data-theme');
   const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.setAttribute('content', dark ? '#16181C' : '#F2F3F5'); m.removeAttribute('media'); });
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.setAttribute('content', dark ? '#0A0A0C' : '#F4F4F6'); m.removeAttribute('media'); });
 }
 const themeNow = () => { try { return localStorage.getItem('drop-theme') || 'auto'; } catch (e) { return 'auto'; } };
-$('prefTheme').value = themeNow();
-$('prefTheme').addEventListener('change', e => { try { localStorage.setItem('drop-theme', e.target.value); } catch (err) {} applyTheme(e.target.value); });
+const THEME_NAME = { auto: 'System default', light: 'Light', dark: 'Dark' };
+function renderThemeSeg() {
+  const t = themeNow();
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.themeVal === t));
+  $('themeSub').textContent = THEME_NAME[t] || THEME_NAME.auto;
+}
+document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => {
+  try { localStorage.setItem('drop-theme', b.dataset.themeVal); } catch (err) {}
+  applyTheme(b.dataset.themeVal); renderThemeSeg(); tap();
+}));
+renderThemeSeg();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(themeNow()));
 applyTheme(themeNow());
 $('prefAutoSave').addEventListener('change', e => setPref('autoSave', e.target.checked));
@@ -1346,14 +1365,23 @@ document.querySelectorAll('.chip[data-hf]').forEach(c => c.addEventListener('cli
 }));
 
 // ---------------------------------------------------------------- tabs: Friends, Transfers, History
-var tab = 'friends'; // var: render() can run before this line
+var tab = 'home'; // var: render() can run before this line
+const TABS = ['home', 'xfers', 'history'];
+const TITLES = { home: 'Drop', xfers: 'Transfers', history: 'History' };
 function showTab(name) {
+  if (!TABS.includes(name)) name = 'home';
+  const from = TABS.indexOf(tab), to = TABS.indexOf(name);
   tab = name;
-  for (const t of ['friends', 'xfers', 'history']) {
-    $('tab-' + t).hidden = t !== name;
+  for (const t of TABS) {
+    const p = $('tab-' + t);
+    p.hidden = t !== name;
     const b = $('tabbtn-' + t);
     b.classList.toggle('on', t === name); b.setAttribute('aria-selected', String(t === name));
   }
+  const p = $('tab-' + name);
+  p.classList.remove('from-right', 'from-left'); void p.offsetWidth;
+  if (from !== to) p.classList.add(to > from ? 'from-right' : 'from-left');
+  $('pageTitle').textContent = TITLES[name];
   try { sessionStorage.setItem('drop-tab', name); } catch (e) {}
   if (name === 'history') renderHistory();
   window.scrollTo(0, 0);
@@ -1362,7 +1390,7 @@ document.querySelectorAll('.tab[data-tab]').forEach(b => b.addEventListener('cli
 try { const t = sessionStorage.getItem('drop-tab'); if (t && $('tab-' + t)) showTab(t); } catch (e) {}
 $('historyClear').addEventListener('click', async () => {
   if (!confirm('Clear the transfer history? (Files you received aren\u2019t touched.)')) return;
-  await idb.set('history', []); renderHistory();
+  await idb.set('history', []); histCache = []; renderHome(); renderHistory();
 });
 
 // ---------------------------------------------------------------- laptop: save to a folder, drag and drop, folders
@@ -1388,16 +1416,8 @@ function chooseFriend(files, note) {
   const fs = Object.values(friends).filter(f => f.confirmed);
   if (!fs.length) { toast('Add a friend first, then send.'); return; }
   if (fs.length === 1 && note === 'drop') { startSend(fs[0], files); return; }
-  $('pickFriendTitle').textContent = `Send ${files.length === 1 ? files[0].name : files.length + ' files'} to…`;
-  $('pickFriendNote').textContent = `${fmtSize(files.reduce((a, f) => a + f.size, 0))} in all.`;
-  const list = $('pickFriendList'); list.textContent = '';
-  for (const f of fs.sort((a, b) => nameOf(a).localeCompare(nameOf(b)))) {
-    const b = el('button', 'btn' + (online(f.id) ? '' : ' quiet'), `${f.emoji ? f.emoji + ' ' : ''}${nameOf(f)}${online(f.id) ? ' · has Drop open' : ''}`);
-    b.type = 'button';
-    b.addEventListener('click', () => { $('pickFriendSheet').close(); startSend(f, files); });
-    list.append(b);
-  }
-  const sh = $('pickFriendSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+  friendPicker(`Send ${files.length === 1 ? files[0].name : files.length + ' files'} to…`,
+    `${fmtSize(files.reduce((a, f) => a + f.size, 0))} in all.`, f => startSend(f, files));
 }
 $('pickFriendClose').addEventListener('click', () => $('pickFriendSheet').close());
 // Files shared from another app (Android: Share -> Drop), kept for us by the service worker
@@ -1517,6 +1537,300 @@ document.addEventListener('visibilitychange', () => {
   else if (lockMode() !== 'off' && !lockedAt && hiddenAt && Date.now() - hiddenAt > 60000) showLock();
 });
 
+
+// ---------------------------------------------------------------- look and feel: icons, home, gestures, sheets
+// Line icons (24px grid), drawn into <i class="ic" data-ic="...">
+const ICONS = {
+  home: '<path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M10 20v-5.5h4V20"/>',
+  xfer: '<path d="M7 4v14M3.5 14.5 7 18l3.5-3.5M17 20V6M13.5 9.5 17 6l3.5 3.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  send: '<path d="M20.5 3.5 10 14"/><path d="M20.5 3.5 14 20.5l-4-6.5-6.5-4z"/>',
+  menu: '<path d="M4.5 7h15M4.5 12h9M4.5 17h12"/>',
+  down: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19.5h14"/>',
+  up: '<path d="M12 20V9M7.5 13.5 12 9l4.5 4.5"/><path d="M5 4.5h14"/>',
+  chev: '<path d="m9.5 6 6 6-6 6"/>',
+  back: '<path d="m14.5 6-6 6 6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  userplus: '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.6-3.7 3.2-5.5 6.5-5.5 1.6 0 3 .4 4.1 1.2"/><path d="M18 14v6M15 17h6"/>',
+  mouse: '<rect x="6.5" y="3" width="11" height="18" rx="5.5"/><path d="M12 7v3"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  box: '<path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/>',
+  book: '<path d="M5 4.5h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17.5a3 3 0 0 1 3-3h11"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.6 0-.8.6-1.4 1.5-1.4H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="10" rx="3"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/>',
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  shield: '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>',
+  qr: '<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><path d="M14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5z"/>',
+  pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  image: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 2.5-2 4.5 3.5"/>',
+  file: '<path d="M6 3h8l4.5 4.5V21H6z"/><path d="M14 3v4.5h4.5"/>',
+  phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
+  spark: '<path d="M12 3.5c.6 4.2 2.3 6 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5 4.2-.5 5.9-2.3 6.5-6.5z"/>',
+};
+const svgOf = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+function icon(name, cls = '') { const i = el('i', 'ic ' + cls); i.innerHTML = svgOf(name); return i; }
+document.querySelectorAll('[data-ic]').forEach(i => { i.innerHTML = svgOf(i.dataset.ic); });
+function tap() { try { navigator.vibrate && navigator.vibrate(8); } catch (e) {} }
+
+function avatarOf(f, cls = 'avatar') {
+  const a = el('span', cls);
+  a.textContent = (f && f.emoji) || (nameOf(f) || '?').trim().charAt(0).toUpperCase() || '?';
+  if (f && f.color) { a.style.background = f.color; a.style.color = '#fff'; }
+  if (f && f.confirmed && online(f.id)) a.classList.add('online');
+  return a;
+}
+const confirmedFriends = () => Object.values(friends).filter(f => f.confirmed)
+  .sort((a, b) => (online(b.id) - online(a.id)) || nameOf(a).localeCompare(nameOf(b)));
+function setAmount(node, bytes) {
+  const [n, u] = fmtSize(Math.round(bytes || 0)).split(' ');
+  node.textContent = n; node.append(el('small', '', u));
+}
+
+// ---- Home: summary, waiting offer, quick send, things for you, tiles
+let histCache = null;
+async function loadHist() { histCache = (await idb.get('history')) || []; renderHome(); }
+let quickSig = '', fySig = '', installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; fySig = ''; renderHome(); });
+window.addEventListener('appinstalled', () => { installEvt = null; fySig = ''; renderHome(); });
+
+function renderHome() {
+  if (!me || !$('sumAmount')) return;
+  const ini = (me.name || '?').trim().charAt(0).toUpperCase();
+  $('meInitial').textContent = ini; $('meAvatar').textContent = ini;
+  const now = new Date(), monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const all = histCache || [], done = all.filter(h => h.state === 'done');
+  $('sumLabel').textContent = `Shared in ${now.toLocaleString([], { month: 'long' })}`;
+  setAmount($('sumAmount'), done.filter(h => h.at >= monthStart).reduce((a, h) => a + h.total, 0));
+  setAmount($('tReceived'), done.filter(h => h.dir === 'in').reduce((a, h) => a + h.total, 0));
+  setAmount($('tSent'), done.filter(h => h.dir === 'out').reduce((a, h) => a + h.total, 0));
+  const fs = confirmedFriends();
+  $('tOnline').textContent = `${fs.filter(f => online(f.id)).length}`;
+  // the last two things that happened
+  const rec = $('recent'); rec.textContent = '';
+  const last = done.slice(-2).reverse();
+  if (!last.length) rec.append(el('li', '', 'Nothing shared yet. Your first send is one tap away.'));
+  for (const h of last) {
+    const li = el('li');
+    const who = (friends[h.fid] && nameOf(friends[h.fid])) || h.who;
+    const what = h.n === 1 ? h.first : `${h.n} files`;
+    li.append(icon(h.dir === 'out' ? 'up' : 'down', 'r-ic ' + h.dir), el('span', '', h.dir === 'out' ? `Sent ${what} to ${who}` : `Got ${what} from ${who}`));
+    rec.append(li);
+  }
+  // someone wants to send us something
+  const asked = [...xfers.values()].filter(x => x.state === 'asked');
+  $('needsCard').hidden = !asked.length;
+  if (asked.length) {
+    const x = asked[0], n = x.meta.length;
+    $('needsTitle').textContent = `${nameOf(friends[x.fid] || { name: x.fromName })} wants to send you ${n} ${n === 1 ? 'file' : 'files'}`;
+    $('needsSub').textContent = asked.length > 1 ? `And ${asked.length - 1} more. Tap to answer.` : `${fmtSize(x.total)} · tap to accept or decline`;
+  }
+  // quick send
+  const qs = JSON.stringify(fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id)]));
+  if (qs !== quickSig) {
+    quickSig = qs;
+    const q = $('quick'); q.textContent = '';
+    const add = el('button', 'q-item add'); add.type = 'button';
+    const aa = el('span', 'avatar'); aa.append(icon('plus'));
+    add.append(aa, el('span', '', 'Add'));
+    add.addEventListener('click', () => { tap(); openAdd(); });
+    q.append(add);
+    for (const f of fs) {
+      const b = el('button', 'q-item'); b.type = 'button';
+      b.append(avatarOf(f), el('span', '', nameOf(f)));
+      b.addEventListener('click', () => { tap(); openSend(f); });
+      q.append(b);
+    }
+  }
+  renderForYou(fs);
+  const touch = matchMedia('(pointer: coarse)').matches;
+  $('swipeHint').hidden = !(touch && fs.length && !pref('swiped', false));
+}
+
+// Gentle suggestions, one or two at a time; each can be dismissed for good
+function renderForYou(fs) {
+  const off = pref('fyOff', []);
+  const items = [];
+  if (!fs.length) items.push({ id: 'add', icon: 'userplus', round: 'green', title: 'Add your first friend', sub: 'Show your code, or scan theirs. It takes ten seconds.', cta: 'Add', fn: openAdd });
+  if (pushSupported() && (Notification.permission === 'default' || (Notification.permission === 'granted' && !myPush)))
+    items.push({ id: 'notify', icon: 'bell', round: 'accent', title: 'Turn on notifications', sub: 'Get pinged when a friend sends you files, even with Drop closed.', cta: 'Turn on', fn: () => $('notifyBtn').click() });
+  if (!standalone()) items.push({ id: 'install', icon: 'phone', round: 'blue', title: 'Put Drop on your home screen',
+    sub: isIOS ? 'Tap Share, then Add to Home Screen. It opens like an app and keeps your files safe.' : 'It opens like an app and keeps your friends and files safe.',
+    cta: installEvt ? 'Install' : '', fn: installEvt ? async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; fySig = ''; renderHome(); } : null });
+  items.push({ id: 'remote', big: true, title: 'Your phone, as the mouse', sub: 'Phone Remote runs your laptop from the couch. Free.', href: 'https://pocket-remote-cg.netlify.app/' });
+  items.push({ id: 'hotspot', icon: 'wifi', round: '', title: 'Sending big videos?', sub: 'Next to each other, turn on Personal Hotspot on one phone: fastest, and no mobile data.' });
+  const show = items.filter(i => !off.includes(i.id)).slice(0, 2);
+  const sig = JSON.stringify(show.map(i => [i.id, i.cta || '']));
+  if (sig === fySig) return;
+  fySig = sig;
+  const box = $('forYou'); box.textContent = '';
+  for (const i of show) {
+    const c = el(i.href ? 'a' : (i.fn ? 'button' : 'div'), 'card ' + (i.big ? 'fy-big' : 'fy'));
+    if (i.href) { c.href = i.href; c.target = '_blank'; c.rel = 'noopener'; }
+    if (c.tagName === 'BUTTON') c.type = 'button';
+    const x = el('button', 'fy-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss');
+    x.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); setPref('fyOff', [...pref('fyOff', []), i.id]); fySig = ''; renderHome(); });
+    if (i.big) {
+      c.append(el('p', 'label', 'Try'), el('b', '', i.title), el('small', '', i.sub), el('span', 'art art-spark'), x);
+    } else {
+      const r = el('span', 'round ' + (i.round || '')); r.append(icon(i.icon));
+      const t = el('span', 'row-text'); t.append(el('b', '', i.title), el('small', '', i.sub));
+      c.append(r, t);
+      if (i.cta) { const b = el('span', 'btn small', i.cta); c.append(b); }
+      c.append(x);
+    }
+    if (i.fn) c.addEventListener('click', () => { tap(); i.fn(); });
+    box.append(c);
+  }
+}
+
+// Sending from the big button: pick a friend, then what to send
+function friendPicker(title, note, onPick) {
+  $('pickFriendTitle').textContent = title;
+  $('pickFriendNote').textContent = note || '';
+  const list = $('pickFriendList'); list.textContent = '';
+  for (const f of confirmedFriends()) {
+    const b = el('button', 'lrow'); b.type = 'button';
+    const t = el('span', 'row-text'); t.append(el('b', '', nameOf(f)), el('small', '', online(f.id) ? 'Has Drop open' : (f.push ? 'Gets a ping to open Drop' : 'Not open right now')));
+    b.append(avatarOf(f), t, icon('chev', 'chev'));
+    b.addEventListener('click', () => { $('pickFriendSheet').close(); onPick(f); });
+    list.append(b);
+  }
+  const sh = $('pickFriendSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+}
+function sendSomething() {
+  tap();
+  const fs = confirmedFriends();
+  if (!fs.length) { openAdd(); toast('Add a friend first, then send.'); return; }
+  if (fs.length === 1) { openSend(fs[0]); return; }
+  friendPicker('Send to…', 'Friends with Drop open get it fastest.', f => openSend(f));
+}
+$('heroSend').addEventListener('click', sendSomething);
+$('dockSend').addEventListener('click', sendSomething);
+$('dockMe').addEventListener('click', () => { tap(); openSettings(); });
+$('needsCard').addEventListener('click', () => { tap(); showTab('xfers'); });
+$('tileAdd').addEventListener('click', () => { tap(); openAdd(); });
+$('tileOnline').addEventListener('click', () => { tap(); $('friends').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+const historyOf = dir => () => { tap(); showTab('history'); const c = document.querySelector(`.chip[data-hf="${dir}"]`); if (c) c.click(); };
+$('tileReceived').addEventListener('click', historyOf('in'));
+$('tileSent').addEventListener('click', historyOf('out'));
+document.querySelectorAll('.dock .tab[data-tab]').forEach(b => b.addEventListener('click', tap));
+
+// ---- Swipe a friend row left: Edit / Remove
+const ROW_W = 160;
+function closeRows(except) {
+  document.querySelectorAll('.friend.open').forEach(li => { if (li !== except) { li.classList.remove('open'); li.querySelector('.f-inner').style.transform = ''; } });
+}
+function swipeRow(li, inner) {
+  let x0 = null, y0 = 0, dx = 0, decided = false, horiz = false;
+  inner.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse') return;
+    x0 = e.clientX; y0 = e.clientY; dx = li.classList.contains('open') ? -ROW_W : 0; decided = false; horiz = false;
+  });
+  inner.addEventListener('pointermove', e => {
+    if (x0 === null) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!decided) {
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      decided = true; horiz = Math.abs(mx) > Math.abs(my) * 1.2;
+      if (!horiz) { x0 = null; return; }
+      li.classList.add('dragging'); try { inner.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    dx = Math.max(-ROW_W - 20, Math.min(0, (li.classList.contains('open') ? -ROW_W : 0) + mx));
+    inner.style.transform = `translateX(${dx}px)`;
+  });
+  const end = () => {
+    if (x0 === null) return;
+    x0 = null; li.classList.remove('dragging');
+    if (!horiz) return;
+    li.swiped = true; setTimeout(() => { li.swiped = false; }, 60);
+    const open = dx < -ROW_W / 3;
+    li.classList.toggle('open', open);
+    inner.style.transform = open ? `translateX(${-ROW_W}px)` : '';
+    if (open) { closeRows(li); setPref('swiped', true); $('swipeHint').hidden = true; }
+  };
+  inner.addEventListener('pointerup', end);
+  inner.addEventListener('pointercancel', end);
+  // a drag isn't a tap; and tapping an open row closes it
+  inner.addEventListener('click', e => {
+    if (li.swiped || li.classList.contains('open')) { e.stopPropagation(); e.preventDefault(); if (!li.swiped) closeRows(); }
+  }, true);
+}
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.friend.open')) closeRows(); });
+
+// ---- Swipe left / right on the page: next / previous tab
+(() => {
+  let sx = null, sy = 0, st = 0;
+  const main = $('main');
+  main.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || e.target.closest('.quick, .friend, .chips, input, select, textarea')) { sx = null; return; }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+  }, { passive: true });
+  main.addEventListener('touchend', e => {
+    if (sx === null) return;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    sx = null;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.6 || Date.now() - st > 700) return;
+    const i = TABS.indexOf(tab) + (dx < 0 ? 1 : -1);
+    if (i >= 0 && i < TABS.length) { tap(); showTab(TABS[i]); }
+  }, { passive: true });
+})();
+
+// ---- Sheets: a grab handle, drag the top down to close, tap outside to close
+document.querySelectorAll('dialog.sheet').forEach(d => {
+  d.prepend(el('div', 'grab'));
+  let y0 = null, dy = 0;
+  const handles = [d.querySelector('.grab'), d.querySelector('.sheet-head')].filter(Boolean);
+  for (const h of handles) {
+    h.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; dy = 0; }, { passive: true });
+    h.addEventListener('touchmove', e => {
+      if (y0 === null) return;
+      dy = Math.max(0, e.touches[0].clientY - y0);
+      d.style.transition = 'none'; d.style.transform = `translateY(${dy}px)`;
+    }, { passive: true });
+    h.addEventListener('touchend', () => {
+      if (y0 === null) return;
+      y0 = null; d.style.transition = 'transform .22s ease';
+      if (dy > 110) { d.style.transform = 'translateY(100%)'; setTimeout(() => { if (d.open) d.close(); d.style.transform = ''; d.style.transition = ''; }, 200); }
+      else d.style.transform = '';
+    });
+  }
+  d.addEventListener('click', e => {
+    if (e.target !== d) return;
+    const r = d.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+  });
+});
+$('addSheet').addEventListener('close', () => { invite = null; });
+
+// ---- You and settings: a list; each row opens its own page
+function setPage(id, back = false) {
+  document.querySelectorAll('#settingsSheet .spage').forEach(p => { p.hidden = p.id !== id; });
+  const p = $(id);
+  p.classList.remove('from-right', 'from-left'); void p.offsetWidth;
+  if (id !== 'setMain') p.classList.add('from-right'); else if (back) p.classList.add('from-left');
+  $('settingsTitle').textContent = p.dataset.title || '';
+  $('settingsBack').hidden = id === 'setMain';
+  settingsSheet.scrollTop = 0;
+}
+document.querySelectorAll('#settingsSheet [data-page]').forEach(b => b.addEventListener('click', () => { tap(); setPage(b.dataset.page); }));
+$('settingsBack').addEventListener('click', () => setPage('setMain', true));
+settingsSheet.addEventListener('close', () => setPage('setMain'));
+$('setAdd').addEventListener('click', () => { settingsSheet.close(); openAdd(); });
+function renderSetSubs() {
+  const n = confirmedFriends().length;
+  $('meSince').textContent = `This device · ${n} ${n === 1 ? 'friend' : 'friends'}`;
+  const lock = { off: 'Off', bio: 'Face ID / fingerprint', pin: 'PIN' }[lockMode()] || 'Off';
+  $('appSub').textContent = `Theme: ${THEME_NAME[themeNow()]} · App lock: ${lock}`;
+  $('notifySub').textContent = !pushSupported() ? 'Not available in this browser'
+    : Notification.permission === 'denied' ? 'Blocked in browser settings'
+    : (Notification.permission === 'granted' && myPush) ? 'On' : 'Off';
+  $('filesSub').textContent = pref('autoSave', false) && !isIOS ? 'Saved automatically' : 'Saved when you tap Save';
+}
+
 // ---------------------------------------------------------------- start
 async function start() {
   showLock();
@@ -1533,6 +1847,7 @@ async function start() {
     $('setup').hidden = true;
   }
   $('main').hidden = false; $('tabs').hidden = false;
+  loadHist();
   if (!(await store.usable())) toast("This browser can't keep received files (private window?). You can still send.");
   askPersist();
   // Received files from an earlier visit stay listed until you save and clear them
