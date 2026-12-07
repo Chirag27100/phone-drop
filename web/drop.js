@@ -1024,7 +1024,9 @@ function render() {
     const send = el('button', 'btn small', 'Send');
     send.disabled = !f.confirmed;
     send.addEventListener('click', () => openSend(f));
-    inner.append(dot, info, send);
+    dot.classList.remove('online'); // the status dot below says it instead
+    const pres = el('span', 'pres' + (on ? ' on' : '')); pres.title = on ? 'Online' : 'Offline'; pres.setAttribute('aria-label', pres.title);
+    inner.append(dot, info, pres, send);
     const acts = el('div', 'f-actions');
     const ed = el('button', 'edit'); ed.type = 'button'; ed.append(icon('pen'), el('span', '', 'Edit'));
     const del = el('button', 'del'); del.type = 'button'; del.append(icon('trash'), el('span', '', 'Remove'));
@@ -1694,10 +1696,7 @@ function renderHome() {
   const all = histCache || [], done = all.filter(h => h.state === 'done');
   $('sumLabel').textContent = `Shared in ${now.toLocaleString([], { month: 'long' })}`;
   setAmount($('sumAmount'), done.filter(h => h.at >= monthStart).reduce((a, h) => a + h.total, 0));
-  setAmount($('tReceived'), done.filter(h => h.dir === 'in').reduce((a, h) => a + h.total, 0));
-  setAmount($('tSent'), done.filter(h => h.dir === 'out').reduce((a, h) => a + h.total, 0));
   const fs = confirmedFriends();
-  $('tOnline').textContent = `${fs.filter(f => online(f.id)).length}`;
   // the last two things that happened
   const rec = $('recent'); rec.textContent = '';
   const last = done.slice(-2).reverse();
@@ -1816,10 +1815,6 @@ $('heroSend').addEventListener('click', sendSomething);
 $('dockSend').addEventListener('click', sendSomething);
 $('dockMe').addEventListener('click', () => { tap(); openSettings(); });
 $('needsCard').addEventListener('click', () => { tap(); showTab('xfers'); });
-$('tileOnline').addEventListener('click', () => { tap(); $('friends').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
-const historyOf = dir => () => { tap(); showTab('history'); const c = document.querySelector(`.chip[data-hf="${dir}"]`); if (c) c.click(); };
-$('tileReceived').addEventListener('click', historyOf('in'));
-$('tileSent').addEventListener('click', historyOf('out'));
 document.querySelectorAll('.dock .tab[data-tab]').forEach(b => b.addEventListener('click', tap));
 
 // ---------------------------------------------------------------- reactions: "Got it ❤️"

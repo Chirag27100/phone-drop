@@ -204,6 +204,8 @@ div.lrow { cursor:default; }
 .who b { display:block; font-size:16px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .who small { display:block; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .who small.ok { color:var(--ok); }
+.pres { flex:none; width:11px; height:11px; border-radius:50%; box-sizing:border-box; border:1.6px solid var(--muted); margin:0 2px; }
+.pres.on { background:var(--ok); border-color:var(--ok); }
 .friend .btn { height:36px; padding:0 16px; font-size:14px; }
 .friend.request { display:flex; align-items:center; gap:10px; padding:14px 16px; }
 .swipe-hint { margin-top:-4px; text-align:center; }
