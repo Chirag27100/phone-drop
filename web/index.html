@@ -71,6 +71,13 @@
         <div class="quick" id="quick"></div>
       </div>
 
+      <!-- People with Drop open on the same Wi-Fi (not friends) -->
+      <div class="card nearcard" id="nearCard" hidden>
+        <p class="label">Nearby</p>
+        <div class="quick" id="nearList"></div>
+        <small class="near-note">On your Wi-Fi right now. They accept each send after checking the safety code.</small>
+      </div>
+
       <!-- Friends -->
       <div class="sec-head friends-head">
         <p class="label">Friends</p>
@@ -109,6 +116,7 @@
     <div class="tabpanel two" id="tab-xfers" role="tabpanel" aria-labelledby="tabbtn-xfers" hidden>
       <div class="col">
       <div class="sec-head first"><p class="label">Incoming</p><span class="count" id="inCount"></span></div>
+      <div class="xlist" id="xInWait"></div>
       <div class="xlist" id="xIn"></div>
       <div class="card quietcard" id="noIn">
         <span class="round"><i class="ic" data-ic="down"></i></span>
@@ -279,6 +287,11 @@
           <option value="pin">PIN</option>
         </select>
       </label>
+      <label class="lrow">
+        <span class="round"><i class="ic" data-ic="wifi"></i></span>
+        <span class="row-text"><b>Show me to people nearby</b><small>While Drop is open, people on the same Wi-Fi can see your name and ask to send you files</small></span>
+        <input type="checkbox" class="switch" id="prefNearby">
+      </label>
       <form class="field" id="pinSetForm" hidden autocomplete="off">
         <input id="pinSet" type="password" inputmode="numeric" maxlength="12" placeholder="New PIN (4 to 12 digits)" aria-label="New PIN">
         <button class="btn" type="submit">Set PIN</button>
@@ -337,6 +350,21 @@
   </div>
 </dialog>
 
+<!-- One-time link or QR: for someone who isn't a friend -->
+<dialog class="sheet" id="shareSheet" aria-labelledby="shareTitle">
+  <div class="sheet-head">
+    <h2 id="shareTitle">One-time link</h2>
+    <button class="iconbtn" id="shareClose" aria-label="Close">×</button>
+  </div>
+  <div class="qr" id="shareQr"></div>
+  <p class="qr-name" id="shareWhat"></p>
+  <p class="hint center" id="shareStatus"></p>
+  <div class="sheet-actions">
+    <button class="btn" id="shareCopy" type="button">Share the link</button>
+  </div>
+  <p class="hint">They scan the code (or open the link) and the files come straight to them, encrypted. It works once, for 30 minutes, while Drop stays open here. They aren't added as a friend, and nothing is kept.</p>
+</dialog>
+
 <!-- A friend: nickname, emoji, colour, safety code -->
 <dialog class="sheet" id="friendSheet" aria-labelledby="friendTitle">
   <div class="sheet-head">
@@ -349,6 +377,11 @@
   <div class="picks" id="friendEmoji"></div>
   <p class="label">Colour</p>
   <div class="picks" id="friendColor"></div>
+  <label class="lrow fav-row">
+    <span class="round"><i class="ic" data-ic="star"></i></span>
+    <span class="row-text"><b>Favourite</b><small>Their files come in without asking you first (when there's room)</small></span>
+    <input type="checkbox" class="switch" id="friendFav">
+  </label>
   <p class="label">Safety code</p>
   <p class="code" id="friendCode"></p>
   <p class="hint">Their phone shows a code for you too. If both show the same numbers, nobody intercepted your pairing.</p>

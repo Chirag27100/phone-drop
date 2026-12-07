@@ -126,7 +126,8 @@ async function makeMe(name) {
   me = { id, name, pub: b64u(pub), priv: kp.privateKey };
   await idb.set('me', me);
 }
-const saveFriends = () => idb.set('friends', friends);
+// Temporary contacts (a one-time link, someone nearby) live only in memory: never written down
+const saveFriends = () => idb.set('friends', Object.fromEntries(Object.entries(friends).filter(([, f]) => !f.temp)));
 const cleanName = s => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
 const idOf = async pubB64 => b64u(await crypto.subtle.digest('SHA-256', unb64u(pubB64))).slice(0, 16);
 
@@ -160,11 +161,12 @@ function connectRelay() {
   client.on('connect', () => {
     relayUp = true;
     client.subscribe(TOPIC(me.id));
+    nearRoom = ''; joinNearby();
     announce(); render();
   });
   client.on('close', () => { relayUp = false; render(); });
   client.on('offline', () => { relayUp = false; render(); });
-  client.on('message', (topic, payload) => onRelay(payload).catch(() => {}));
+  client.on('message', (topic, payload) => (topic.startsWith('pr-drop/near/') ? onNear(payload) : onRelay(payload)).catch(() => {}));
 }
 
 // Encrypt a message for one friend and publish it to their inbox
@@ -189,13 +191,14 @@ async function seal(f, msg, withPub = false) {
 let leftFor = '';
 async function leavePushAddress(force = false) {
   if (!me) return;
-  const fs = Object.values(friends).filter(f => f.confirmed);
-  const sig = JSON.stringify([myPush, fs.map(f => f.id).sort()]);
+  const fs = Object.values(friends).filter(f => f.confirmed && !f.temp);
+  const sig = JSON.stringify([myPush, fs.map(f => [f.id, noteFor(f.id)]).sort()]);
   if (!force && sig === leftFor) return;
   leftFor = sig;
   for (const f of fs) {
     try {
-      const env = await seal(f, { t: 'pushaddr', push: myPush });
+      // one note per friend: our push address, plus files queued for them and reactions we sent
+      const env = await seal(f, { t: 'pushaddr', push: myPush, ...noteFor(f.id) });
       await fetch('/api/mailbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: f.id, from: me.id, env }) });
     } catch (e) { leftFor = ''; } // try again next time
   }
@@ -219,7 +222,9 @@ async function onRelay(payload) {
   let pub = f && f.pub;
   if (!f) {
     // Only a "hello" from someone with our code (on screen now) or a link we shared may come from a stranger
-    if ((!invite && !liveLinks().length) || typeof env.k !== 'string' || (await idOf(env.k)) !== env.f) return;
+    const near = nearOn() && nearby.has(env.f);
+    if ((!invite && !liveLinks().length && !liveShares().length && !near) || typeof env.k !== 'string' || (await idOf(env.k)) !== env.f) return;
+    if (near && nearby.get(env.f).pub !== env.k) return;
     pub = env.k;
   }
   let msg;
@@ -233,7 +238,21 @@ async function onRelay(payload) {
   seenMids.set(msg.mid, Date.now());
   if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
 
-  if (!f) { // a stranger: must be a valid hello for the code on screen, or for a link we shared
+  if (!f) { // a stranger: a valid hello for the code on screen or a link we shared, a one-time link, or someone nearby
+    if (msg.t === 'get') { // they opened our one-time link
+      const s = shares.get(msg.token);
+      if (!s || s.used || s.until < Date.now()) return;
+      const tf = friends[env.f] = { id: env.f, name: cleanName(msg.name) || 'Someone', pub, confirmed: true, temp: true, added: Date.now() };
+      seen.set(tf.id, Date.now());
+      return giveShare(s, tf);
+    }
+    if (msg.t === 'offer' && nearOn() && nearby.has(env.f)) { // someone nearby wants to send us files: ask first
+      const n = nearby.get(env.f);
+      const tf = friends[env.f] = { id: env.f, name: cleanName(n.name) || 'Someone nearby', pub, confirmed: true, temp: true, near: true, emoji: n.emoji, added: Date.now() };
+      seen.set(tf.id, Date.now());
+      onOffer(tf, msg); render();
+      return;
+    }
     if (msg.t !== 'hello') return;
     const link = liveLinks().find(l => l.token === msg.token);
     if (link) { // from a shared link: ask before adding (the link may have been forwarded)
@@ -257,8 +276,12 @@ async function onRelay(payload) {
     f.pushAt = msg.ts || Date.now();
     if (JSON.stringify(p) !== JSON.stringify(f.push || null)) { if (p) f.push = p; else delete f.push; saveFriends(); render(); }
   }
+  if (msg.queued !== undefined) noteQueued(f, msg.queued);
+  if (Array.isArray(msg.reacts)) for (const r of msg.reacts.slice(-20)) gotReaction(f, r, true);
   if (stored) return;
   switch (msg.t) {
+    case 'get': { const s = shares.get(msg.token); if (s && !s.used && s.until > Date.now()) giveShare(s, f); break; }
+    case 'react': gotReaction(f, msg, false); break;
     case 'hello': // a friend we already have scanned our code again (they may have lost us)
       if (invite && msg.token === invite.token) closeAdd();
       if (!f.confirmed) { f.confirmed = true; await saveFriends(); }
@@ -284,6 +307,7 @@ async function onRelay(payload) {
 function announce() {
   if (!relayUp || document.hidden) return;
   for (const f of Object.values(friends)) {
+    if (f.temp) continue;
     if (!f.confirmed && f.hello) { // we used their code or link: ask again until they accept
       if (f.hello.until > Date.now()) signal(f, { t: 'hello', token: f.hello.token, name: me.name }, true);
       continue;
@@ -367,13 +391,18 @@ async function keepAwake() {
 }
 function setState(x, s, note = '') {
   x.state = s; x.note = note;
-  if (['done', 'failed', 'declined', 'cancelled'].includes(s) && !x.logged) { x.logged = true; logHistory(x).catch(() => {}); }
+  if (['done', 'failed', 'declined', 'cancelled'].includes(s)) {
+    if (!x.logged && !x.temp) { x.logged = true; logHistory(x).catch(() => {}); }
+    if (x.queued) unqueue(x).catch(() => {});
+    if (x.temp) setTimeout(() => forgetTemp(x.fid), 4000);
+  }
+  if (s === 'waiting' && x.dir === 'out' && !x.queued && !x.temp) enqueue(x).catch(() => {}); // they're away: keep it until they're back
   render(); keepAwake();
 }
 // Transfer history: who, what, how big, when. Only the record, never the files.
 async function logHistory(x) {
   const list = (await idb.get('history')) || [];
-  list.push({ dir: x.dir, fid: x.fid, who: nameOf(friends[x.fid]) || x.fromName || 'Someone', n: x.meta.length,
+  list.push({ xid: x.xid, dir: x.dir, fid: x.fid, who: nameOf(friends[x.fid]) || x.fromName || 'Someone', n: x.meta.length,
     first: (x.meta[0] || {}).name || '', total: x.total, state: x.state, at: Date.now() });
   await idb.set('history', list.slice(-300));
   histCache = list.slice(-300); renderHome();
@@ -433,10 +462,11 @@ async function startSend(f, fileList) {
     const files = [...fileList];
     if (!files.length) return;
     // Appear and ask straight away; the formats are filled in afterwards (the receiver checks its own copy too)
-    const x = { xid: rand(12), dir: 'out', fid: f.id, files, meta: files.map(fl => ({ name: fl.name, size: fl.size, type: fl.type, fmt: '',
+    const x = { xid: rand(12), dir: 'out', fid: f.id, temp: !!f.temp, fromName: f.name, files, meta: files.map(fl => ({ name: fl.name, size: fl.size, type: fl.type, fmt: '',
       ...(fl.webkitRelativePath || fl.dropPath ? { path: String(fl.webkitRelativePath || fl.dropPath).slice(0, 400) } : {}) })),
       total: files.reduce((a, fl) => a + fl.size, 0), done: 0, chain: files.map(() => new Map()), at: Date.now(), speed: 0 };
     xfers.set(x.xid, x);
+    if (f.near) x.safety = await safetyCode(f); // both screens show it; the other side checks before accepting
     showTab('xfers'); // watch it go
     render();
     sendOffer(x);
@@ -466,10 +496,10 @@ async function sendOffer(x) {
   await pc.setLocalDescription(await pc.createOffer());
   await gather(pc);
   if (x.pc !== pc) return;
-  const sent = await signal(f, { t: 'offer', xid: x.xid, sdp: pc.localDescription.sdp, files: x.meta, total: x.total, name: me.name });
+  const sent = await signal(f, { t: 'offer', xid: x.xid, sdp: pc.localDescription.sdp, files: x.meta, total: x.total, name: me.name }, !!f.temp);
   if (!sent) return lost(x, 'Not connected to the internet.');
   x.askedAt = Date.now();
-  if (!online(f.id) && !x.pinged) pingFor(x); // their Drop isn't open: ping now, don't wait
+  if (!online(f.id) && !x.pinged && !f.temp) pingFor(x); // their Drop isn't open: ping now, don't wait
   setTimeout(() => {
     if (x.pc !== pc || x.state !== 'connecting' || x.answered) return;
     setState(x, 'waiting', x.pingNote || `Waiting for ${nameOf(f)} to open Drop…`);
@@ -576,17 +606,30 @@ function onOffer(f, m) {
   if (x) return;
   const meta = m.files.slice(0, 5000).map(o => ({ name: cleanFile(o.name), size: Math.max(0, Number(o.size) || 0), type: String(o.type || '').slice(0, 100),
     fmt: String(o.fmt || '').slice(0, 40), ...(typeof o.path === 'string' && o.path ? { path: cleanPath(o.path) } : {}) }));
-  x = { xid: m.xid, dir: 'in', fid: f.id, meta, total: meta.reduce((a, o) => a + o.size, 0), done: 0, sdp: m.sdp,
+  x = { xid: m.xid, dir: 'in', fid: f.id, temp: !!f.temp, fromName: f.name, meta, total: meta.reduce((a, o) => a + o.size, 0), done: 0, sdp: m.sdp,
     got: meta.map(() => ({ ci: 0, state: CHAIN0, ok: null })), fi: 0, at: Date.now(), speed: 0 };
   xfers.set(x.xid, x);
-  setState(x, 'asked');
+  if (waitingFrom.delete(f.id)) renderWaiting(); // the files they had queued for us are here
+  setState(x, 'asked', f.near ? 'Someone nearby. Check the safety code matches their screen, then accept.' : '');
   buzz();
+  if (f.near) safetyCode(f).then(c => { x.safety = c; refreshCard(x); });
+  // Favourites, and a one-time link we opened ourselves: no Accept tap (someone nearby always asks)
+  const auto = !f.near && (f.fav || f.temp || (f.getting && Date.now() - f.getting < 120000));
   // Will it fit? The browser only lets a site use part of the phone's free space.
-  if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(e => {
+  const fits = !(navigator.storage && navigator.storage.estimate) ? Promise.resolve(true) : navigator.storage.estimate().then(e => {
     const free = (e.quota || 0) - (e.usage || 0);
-    if (e.quota && free < x.total * 1.05 && x.state === 'asked')
+    if (e.quota && free < x.total * 1.05 && x.state === 'asked') {
       setState(x, 'asked', `Needs ${fmtSize(x.total)}; this browser lets Drop use about ${fmtSize(Math.max(0, free))} here. Free up space first, or ask for fewer files.`);
-  }).catch(() => {});
+      return false;
+    }
+    return true;
+  }).catch(() => true);
+  if (auto) fits.then(ok => {
+    if (!ok || x.state !== 'asked') return;
+    x.auto = true;
+    toast(f.temp ? `Getting ${x.meta.length === 1 ? x.meta[0].name : x.meta.length + ' files'} from ${nameOf(f)}…` : `${nameOf(f)} is a favourite: receiving automatically.`);
+    accept(x, x.sdp);
+  });
 }
 // A folder path from the sender: each part cleaned, no "..", at most 8 levels
 const cleanPath = s => String(s).split(/[\\/]+/).filter(p => p && p !== '.' && p !== '..').slice(-9).map(cleanFile).join('/');
@@ -636,7 +679,7 @@ async function accept(x, sdp) {
           // What actually arrived (read from our own copy, not what the sender said)
           try { const got = await filesOf(x); for (let i = 0; i < got.length; i++) x.meta[i].fmt = await sniff(got[i]); } catch (err) {}
           setState(x, 'done', 'Received and checked.');
-          rememberReceived(x).catch(() => {});
+          if (!x.temp) rememberReceived(x).catch(() => {}); // a one-time link leaves nothing behind
           if (pref('autoSave', false) && !isIOS) { // straight into Downloads / Gallery, no tap needed
             await sleep(500);
             await saveAll(x, false, true);
@@ -746,11 +789,12 @@ async function restoreReceived() {
     if (!xfers.has(r.xid)) {
       xfers.set(r.xid, { xid: r.xid, dir: 'in', fid: r.fid, fromName: r.from, meta: r.meta, total: r.total, done: r.total,
         state: 'done', note: r.savedAt ? 'Saved.' : 'Received earlier. Save it before clearing.', at: r.at, speed: 0, got: [], fi: 0,
-        savedAt: r.savedAt, logged: true });
+        savedAt: r.savedAt, logged: true, reacted: r.reacted });
     }
   }
   await idb.set('received', kept);
   const keep = new Set(kept.flatMap(r => r.meta.map((m, i) => r.xid + '-' + i)));
+  for (const q of (await idb.get('queue')) || []) q.meta.forEach((m, i) => keep.add(qname(q.xid, i)));
   for (const n of names) if (!keep.has(n) && !n.startsWith('.')) store.remove(n).catch(() => {});
   render();
   autoDelete().catch(() => {});
@@ -945,9 +989,9 @@ function render() {
   $('meName').textContent = me ? me.name : '';
   // friends: rebuilt only when something about them changed (a rebuild under a finger loses the tap)
   const list = $('friends');
-  const fs = Object.values(friends).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const fs = Object.values(friends).filter(f => !f.temp).sort((a, b) => (!!b.fav - !!a.fav) || nameOf(a).localeCompare(nameOf(b)));
   $('noFriends').hidden = fs.length > 0 || requests.size > 0;
-  const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.nick, f.emoji, f.color, f.confirmed, online(f.id), !!f.push]), [...requests.keys()]]);
+  const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.nick, f.emoji, f.color, f.confirmed, online(f.id), !!f.push, !!f.fav]), [...requests.keys()]]);
   if (fsig !== friendsSig) {
     friendsSig = fsig; list.textContent = '';
     // People who opened one of our shared links: add them only if we say so
@@ -976,7 +1020,7 @@ function render() {
       : f.hello.until < Date.now() ? 'The link expired. Ask them for a new one.'
       : f.hello.link ? `Waiting for them to accept (until ${until})` : 'Waiting for them to confirm…';
     const on = f.confirmed && online(f.id);
-    info.append(el('b', '', nameOf(f)), el('small', on ? 'ok' : '', !f.confirmed ? pending : on ? 'Has Drop open' : (f.push ? 'Not open · gets a ping' : "Not open · can't be pinged yet")));
+    info.append(el('b', '', nameOf(f) + (f.fav ? ' \u2605' : '')), el('small', on ? 'ok' : '', !f.confirmed ? pending : on ? 'Has Drop open' : (f.push ? 'Not open · gets a ping' : "Not open · can't be pinged yet")));
     const send = el('button', 'btn small', 'Send');
     send.disabled = !f.confirmed;
     send.addEventListener('click', () => openSend(f));
@@ -1087,6 +1131,7 @@ function card(x) {
     }
     btn('Clear', 'quiet', () => { dropFiles(x); xfers.delete(x.xid); render(); });
     if (hint) c.append(el('div', 'x-hint', hint));
+    if (!x.temp && friends[x.fid]) c.append(reactRow(x)); // "Got it ❤️" back to the sender
   }
   if (x.dir === 'out' && (x.state === 'lost' || x.state === 'waiting')) btn('Try again', '', () => sendOffer(x));
   if (x.dir === 'out' && x.state === 'waiting' && (friends[x.fid] || {}).push) btn('Ping again', 'quiet', () => pingFor(x));
@@ -1096,7 +1141,13 @@ function card(x) {
   if (['declined', 'cancelled', 'failed'].includes(x.state) || (x.dir === 'out' && x.state === 'done')) {
     btn('Clear', 'quiet', () => { dropFiles(x); xfers.delete(x.xid); render(); });
   }
-  if (row.childElementCount) { const h = c.querySelector('.x-hint'); c.insertBefore(row, h); }
+  if (row.childElementCount) { const h = c.querySelector('.x-hint, .x-react'); c.insertBefore(row, h); }
+  if (x.safety && !['done', 'declined', 'cancelled', 'failed'].includes(x.state)) {
+    const s = el('div', 'x-safety'); s.append(el('small', '', 'Safety code'), el('b', '', x.safety));
+    c.insertBefore(s, c.querySelector('.x-status'));
+  }
+  if (x.dir === 'out' && x.reaction) c.append(el('div', 'x-reacted', `${nameOf(friends[x.fid] || { name: x.fromName })} sent ${x.reaction}`));
+  if (x.dir === 'out' && x.queued && ['waiting', 'lost', 'connecting'].includes(x.state)) c.append(el('div', 'x-hint', `Queued: kept on this device and sent by itself when ${nameOf(friends[x.fid])} opens Drop. If your Drop is closed then, you get a notification.`));
   return c;
 }
 
@@ -1122,9 +1173,10 @@ $('pickMediaBtn').addEventListener('click', () => pickWith('pickMedia'));
 $('pickFilesBtn').addEventListener('click', () => pickWith('pick'));
 $('sendClose').addEventListener('click', () => sendSheet.close());
 for (const id of ['pick', 'pickMedia']) $(id).addEventListener('change', e => {
+  if (!e.target.files || !e.target.files.length) return;
+  if (pickFor === LINK) { createShare([...e.target.files]); return; }
   const f = friends[pickFor];
   if (!f) { toast('Pick a friend first, then tap Send.'); return; }
-  if (!e.target.files || !e.target.files.length) return;
   startSend(f, e.target.files);
 });
 
@@ -1287,6 +1339,7 @@ async function openFriend(f) {
     b.addEventListener('click', () => { editing.color = c; co.querySelectorAll('.swatch').forEach(x => x.classList.toggle('on', x === b)); });
     co.append(b);
   }
+  $('friendFav').checked = !!f.fav;
   $('friendCode').textContent = f.confirmed ? await safetyCode(f) : 'Available once they\u2019ve confirmed.';
   const sh = $('friendSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
 }
@@ -1297,6 +1350,7 @@ $('friendSave').addEventListener('click', async () => {
     if (nick && nick !== f.name) f.nick = nick; else delete f.nick;
     if (editing.emoji) f.emoji = editing.emoji; else delete f.emoji;
     if (editing.color) f.color = editing.color; else delete f.color;
+    if ($('friendFav').checked) f.fav = true; else delete f.fav;
     await saveFriends();
   }
   $('friendSheet').close(); render();
@@ -1364,7 +1418,7 @@ async function renderHistory() {
     const what = h.n === 1 ? h.first : `${h.n} files`;
     info.append(el('span', 'h-main', `${h.dir === 'out' ? 'To' : 'From'} ${(f && nameOf(f)) || h.who}`),
       el('span', 'h-what', what),
-      el('span', 'h-meta', `${fmtSize(h.total)} · ${word[h.state] || h.state} · ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
+      el('span', 'h-meta', `${fmtSize(h.total)} · ${word[h.state] || h.state} · ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${h.r ? ' \u00b7 ' + h.r : ''}`));
     li.append(el('span', 'h-dir ' + h.dir, h.dir === 'out' ? '\u2191' : '\u2193'), av, info);
     ul.append(li);
   }
@@ -1424,11 +1478,10 @@ async function saveToFolder(x) {
 }
 // Pick who gets files that were shared into Drop or dropped on it
 function chooseFriend(files, note) {
-  const fs = Object.values(friends).filter(f => f.confirmed);
-  if (!fs.length) { toast('Add a friend first, then send.'); return; }
-  if (fs.length === 1 && note === 'drop') { startSend(fs[0], files); return; }
+  const fs = confirmedFriends();
+  if (fs.length === 1 && note === 'drop' && !nearList().length) { startSend(fs[0], files); return; }
   friendPicker(`Send ${files.length === 1 ? files[0].name : files.length + ' files'} to…`,
-    `${fmtSize(files.reduce((a, f) => a + f.size, 0))} in all.`, f => startSend(f, files));
+    `${fmtSize(files.reduce((a, f) => a + f.size, 0))} in all.`, f => startSend(f, files), files);
 }
 $('pickFriendClose').addEventListener('click', () => $('pickFriendSheet').close());
 // Files shared from another app (Android: Share -> Drop), kept for us by the service worker
@@ -1472,6 +1525,7 @@ document.addEventListener('drop', async e => {
 if ('webkitdirectory' in document.createElement('input') && !isIOS && !isAndroid) $('pickFolderBtn').hidden = false;
 $('pickFolderBtn').addEventListener('click', () => { if (sendSheet.open) sendSheet.close(); $('pickFolder').value = ''; $('pickFolder').click(); });
 $('pickFolder').addEventListener('change', e => {
+  if (pickFor === LINK && e.target.files && e.target.files.length) { createShare([...e.target.files]); return; }
   const f = friends[pickFor];
   if (f && e.target.files && e.target.files.length) startSend(f, e.target.files);
 });
@@ -1581,6 +1635,8 @@ const ICONS = {
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   check: '<path d="m5.5 12.5 4 4 9-9"/>',
+  link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
+  star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   alert: '<path d="M12 7.5v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>',
   spark: '<path d="M12 3.5c.6 4.2 2.3 6 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5 4.2-.5 5.9-2.3 6.5-6.5z"/>',
 };
@@ -1615,8 +1671,8 @@ function avatarOf(f, cls = 'avatar') {
   if (f && f.confirmed && online(f.id)) a.classList.add('online');
   return a;
 }
-const confirmedFriends = () => Object.values(friends).filter(f => f.confirmed)
-  .sort((a, b) => (online(b.id) - online(a.id)) || nameOf(a).localeCompare(nameOf(b)));
+const confirmedFriends = () => Object.values(friends).filter(f => f.confirmed && !f.temp)
+  .sort((a, b) => (!!b.fav - !!a.fav) || (online(b.id) - online(a.id)) || nameOf(a).localeCompare(nameOf(b)));
 function setAmount(node, bytes) {
   const [n, u] = fmtSize(Math.round(bytes || 0)).split(' ');
   node.textContent = n; node.append(el('small', '', u));
@@ -1661,7 +1717,8 @@ function renderHome() {
     $('needsSub').textContent = asked.length > 1 ? `And ${asked.length - 1} more. Tap to answer.` : `${fmtSize(x.total)} · tap to accept or decline`;
   }
   // quick send
-  const qs = JSON.stringify(fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id)]));
+  const qs = JSON.stringify(fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id), !!f.fav]));
+  renderNearby();
   if (qs !== quickSig) {
     quickSig = qs;
     const q = $('quick'); q.textContent = '';
@@ -1669,7 +1726,12 @@ function renderHome() {
     const aa = el('span', 'avatar'); aa.append(icon('plus'));
     add.append(aa, el('span', '', 'Add'));
     add.addEventListener('click', () => { tap(); openAdd(); });
-    q.append(add);
+    const lk = el('button', 'q-item add'); lk.type = 'button';
+    const la = el('span', 'avatar'); la.append(icon('link'));
+    lk.append(la, el('span', '', 'Link'));
+    lk.title = 'Send with a one-time link or QR code';
+    lk.addEventListener('click', () => { tap(); sendWithLink(); });
+    q.append(add, lk);
     for (const f of fs) {
       const b = el('button', 'q-item'); b.type = 'button';
       b.append(avatarOf(f), el('span', '', nameOf(f)));
@@ -1720,10 +1782,20 @@ function renderForYou(fs) {
 }
 
 // Sending from the big button: pick a friend, then what to send
-function friendPicker(title, note, onPick) {
+function friendPicker(title, note, onPick, files = null) {
   $('pickFriendTitle').textContent = title;
   $('pickFriendNote').textContent = note || '';
   const list = $('pickFriendList'); list.textContent = '';
+  const extra = (iconName, b1, s1, fn) => {
+    const b = el('button', 'lrow'); b.type = 'button';
+    const r = el('span', 'avatar'); r.append(icon(iconName));
+    const t = el('span', 'row-text'); t.append(el('b', '', b1), el('small', '', s1));
+    b.append(r, t, icon('chev', 'chev'));
+    b.addEventListener('click', () => { $('pickFriendSheet').close(); fn(); });
+    return b;
+  };
+  for (const n of nearList()) list.append(extra('wifi', n.name, 'Nearby: on your network right now', () => onPick(nearFriend(n))));
+  list.append(extra('link', 'Someone new', 'A one-time link or QR code. Works once, for 30 minutes.', () => files ? createShare(files) : sendWithLink()));
   for (const f of confirmedFriends()) {
     const b = el('button', 'lrow'); b.type = 'button';
     const t = el('span', 'row-text'); t.append(el('b', '', nameOf(f)), el('small', '', online(f.id) ? 'Has Drop open' : (f.push ? 'Gets a ping to open Drop' : 'Not open right now')));
@@ -1736,8 +1808,7 @@ function friendPicker(title, note, onPick) {
 function sendSomething() {
   tap();
   const fs = confirmedFriends();
-  if (!fs.length) { openAdd(); toast('Add a friend first, then send.'); return; }
-  if (fs.length === 1) { openSend(fs[0]); return; }
+  if (fs.length === 1 && !nearList().length) { openSend(fs[0]); return; }
   friendPicker('Send to…', 'Friends with Drop open get it fastest.', f => openSend(f));
 }
 $('heroSend').addEventListener('click', sendSomething);
@@ -1750,6 +1821,274 @@ const historyOf = dir => () => { tap(); showTab('history'); const c = document.q
 $('tileReceived').addEventListener('click', historyOf('in'));
 $('tileSent').addEventListener('click', historyOf('out'));
 document.querySelectorAll('.dock .tab[data-tab]').forEach(b => b.addEventListener('click', tap));
+
+// ---------------------------------------------------------------- reactions: "Got it ❤️"
+const REACTIONS = ['\u2764\ufe0f', '\ud83d\udc4d', '\ud83d\ude02', '\ud83d\ude4f', '\ud83d\udd25'];
+let sentReacts = {}; // fid -> [{ xid, r, at }]: reactions we sent, kept in the mailbox note until they've seen them
+function reactRow(x) {
+  const row = el('div', 'x-react');
+  if (x.reacted) { row.append(el('small', '', `You sent ${x.reacted}`)); return row; }
+  row.append(el('small', '', 'Send a reaction'));
+  for (const r of REACTIONS) {
+    const b = el('button', 'react-b', r); b.type = 'button'; b.setAttribute('aria-label', 'React ' + r);
+    b.addEventListener('click', () => sendReaction(x, r));
+    row.append(b);
+  }
+  return row;
+}
+async function sendReaction(x, r) {
+  const f = friends[x.fid];
+  if (!f || x.reacted) return;
+  tap();
+  x.reacted = r; refreshCard(x);
+  const list = (await idb.get('received')) || [];
+  const rec = list.find(o => o.xid === x.xid); if (rec) { rec.reacted = r; idb.set('received', list); }
+  await signal(f, { t: 'react', xid: x.xid, r });
+  if (!online(f.id)) { // their Drop is closed: it waits in our note for them, and they get a ping
+    (sentReacts[f.id] = (sentReacts[f.id] || []).filter(o => Date.now() - o.at < 7 * 864e5)).push({ xid: x.xid, r, at: Date.now() });
+    sentReacts[f.id] = sentReacts[f.id].slice(-10);
+    await idb.set('sentReacts', sentReacts);
+    leavePushAddress();
+    if (f.push) ping(f.push, me.id, 1, 'react');
+  }
+}
+async function gotReaction(f, m, quiet) {
+  if (!m || typeof m.xid !== 'string' || !REACTIONS.includes(m.r)) return;
+  const list = (await idb.get('history')) || [];
+  const h = list.find(o => o.xid === m.xid && o.dir === 'out' && o.fid === f.id);
+  const x = xfers.get(m.xid);
+  if ((h && h.r === m.r) || (x && x.reaction === m.r)) return; // already shown
+  if (h) { h.r = m.r; await idb.set('history', list); histCache = list; if (tab === 'history') renderHistory(); }
+  if (x && x.dir === 'out') { x.reaction = m.r; refreshCard(x); }
+  if (!h && !x) return;
+  toast(`${nameOf(f)} sent ${m.r} for your files`);
+  if (!quiet) buzz();
+}
+
+// ---------------------------------------------------------------- the queue: send when they come online
+// Files for a friend whose Drop is closed are copied into Drop's private storage, so they survive
+// this page closing. Our mailbox note tells them files are waiting; when they open Drop, their
+// Drop pings ours ("ready"), and the transfer starts by itself as soon as both are open.
+const qname = (xid, i) => `q${xid}-${i}`;
+async function enqueue(x) {
+  if (x.queued || !x.files) return;
+  x.queued = true;
+  try {
+    for (let i = 0; i < x.files.length; i++) {
+      const file = x.files[i], name = qname(x.xid, i);
+      await store.open(name, false);
+      for (let off = 0; off < file.size; off += 4 * 1048576) {
+        const data = await file.slice(off, Math.min(file.size, off + 4 * 1048576)).arrayBuffer();
+        await store.write(name, off, data);
+      }
+      await store.close(name);
+    }
+  } catch (e) { x.queued = false; return; } // no room: it still waits while this page is open
+  const list = ((await idb.get('queue')) || []).filter(q => q.xid !== x.xid);
+  list.push({ xid: x.xid, fid: x.fid, meta: x.meta, total: x.total, at: x.at });
+  await idb.set('queue', list);
+  refreshCard(x);
+  leavePushAddress();
+}
+async function unqueue(x) {
+  x.queued = false;
+  const list = (await idb.get('queue')) || [];
+  const q = list.find(o => o.xid === x.xid);
+  await idb.set('queue', list.filter(o => o.xid !== x.xid));
+  if (q) q.meta.forEach((m, i) => store.remove(qname(q.xid, i)).catch(() => {}));
+  leavePushAddress();
+}
+async function restoreQueue() {
+  const list = ((await idb.get('queue')) || []).filter(q => Date.now() - q.at < 7 * 864e5 && friends[q.fid]);
+  sentReacts = (await idb.get('sentReacts')) || {};
+  for (const q of list) {
+    if (xfers.has(q.xid)) continue;
+    let files;
+    try { files = await Promise.all(q.meta.map((m, i) => store.file(qname(q.xid, i), m.name, m.type))); } catch (e) { continue; }
+    const x = { xid: q.xid, dir: 'out', fid: q.fid, files, meta: q.meta, total: q.total, done: 0, chain: files.map(() => new Map()),
+      at: q.at, speed: 0, queued: true, pinged: true, state: 'waiting', note: `Waiting for ${nameOf(friends[q.fid])} to open Drop…` };
+    xfers.set(x.xid, x);
+  }
+  render();
+  for (const f of Object.values(friends)) if (online(f.id)) retryWaiting(f.id);
+}
+// What our note to one friend says besides the push address
+function noteFor(fid) {
+  const out = {};
+  const qs = [...xfers.values()].filter(x => x.dir === 'out' && x.queued && x.fid === fid && !['done', 'declined', 'cancelled', 'failed'].includes(x.state));
+  out.queued = qs.length ? { n: qs.reduce((a, x) => a + x.meta.length, 0), size: qs.reduce((a, x) => a + x.total, 0), at: Math.max(...qs.map(x => x.at)) } : null;
+  const rs = (sentReacts[fid] || []).filter(o => Date.now() - o.at < 7 * 864e5);
+  if (rs.length) out.reacts = rs.map(({ xid, r }) => ({ xid, r }));
+  return out;
+}
+// A friend has files waiting for us: show it, and ping them once so their Drop sends them
+const waitingFrom = new Map(); // fid -> { n, size, at }
+function noteQueued(f, q) {
+  if (!q || !q.n || Date.now() - (q.at || 0) > 7 * 864e5) { if (waitingFrom.delete(f.id)) renderWaiting(); return; }
+  if ([...xfers.values()].some(x => x.dir === 'in' && x.fid === f.id && x.state !== 'done')) return; // already coming
+  waitingFrom.set(f.id, { n: Math.max(1, q.n | 0), size: Math.max(0, +q.size || 0), at: q.at });
+  renderWaiting();
+  const key = 'readyPing-' + f.id;
+  // give their Drop a moment to show up first: if it's open, the files simply start
+  if (pref(key, 0) !== q.at && f.push) setTimeout(() => {
+    if (online(f.id) || !waitingFrom.has(f.id) || pref(key, 0) === q.at) return;
+    setPref(key, q.at); ping(f.push, me.id, q.n, 'ready');
+  }, 8000);
+}
+function renderWaiting() {
+  const box = $('xInWait'); if (!box) return;
+  box.textContent = '';
+  for (const [fid, q] of waitingFrom) {
+    const f = friends[fid]; if (!f) continue;
+    const c = el('div', 'card quietcard');
+    const r = el('span', 'round accent'); r.append(icon('clock'));
+    const t = el('span', 'row-text');
+    t.append(el('b', '', `${nameOf(f)} has ${q.n} ${q.n === 1 ? 'file' : 'files'} waiting for you`),
+      el('small', '', `${fmtSize(q.size)}. ` + (f.push ? `${nameOf(f)} got a notification: the files come in as soon as their Drop is open.`
+        : `They come in by themselves the next time ${nameOf(f)} has Drop open. Keep yours open.`)));
+    c.append(r, t); box.append(c);
+  }
+  $('noIn').hidden = $('noIn').hidden || waitingFrom.size > 0;
+}
+
+// ---------------------------------------------------------------- one-time link or QR
+// For someone who isn't a friend: a link that works once, for 30 minutes. Whoever opens it gets
+// the files over the same encrypted direct link. Neither side keeps the other as a contact, and
+// nothing goes into history.
+const LINK = '\u0000link';
+const shares = new Map(); // token -> { token, files, until, used }
+const liveShares = () => [...shares.values()].filter(s => !s.used && s.until > Date.now());
+function sendWithLink() { pickFor = LINK; $('sendTitle').textContent = 'Send with a one-time link'; if (sendSheet.showModal) sendSheet.showModal(); else sendSheet.setAttribute('open', ''); }
+function createShare(files) {
+  if (!files.length) return;
+  const s = { token: rand(12), files, until: Date.now() + 30 * 60 * 1000, used: false };
+  shares.set(s.token, s);
+  const total = files.reduce((a, f) => a + f.size, 0);
+  const url = `${location.origin}/#get=` + b64u(enc.encode(JSON.stringify({ i: me.id, p: me.pub, n: me.name, t: s.token, c: files.length, s: total })));
+  s.url = url;
+  $('shareQr').innerHTML = qrSvg(url);
+  $('shareWhat').textContent = `${files.length === 1 ? files[0].name : files.length + ' files'} · ${fmtSize(total)}`;
+  $('shareStatus').textContent = 'Waiting for them to open it. Keep Drop open.';
+  $('shareSheet').dataset.token = s.token;
+  const sh = $('shareSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+}
+$('shareCopy').addEventListener('click', async () => {
+  const s = shares.get($('shareSheet').dataset.token); if (!s) return;
+  try {
+    if (navigator.share && (isIOS || isAndroid)) { await navigator.share({ title: `Files from ${me.name}`, url: s.url }); return; }
+    await navigator.clipboard.writeText(s.url); toast('Link copied. It works once, for 30 minutes.');
+  } catch (e) { if (e.name !== 'AbortError') toast("Couldn't copy the link. Let them scan the code instead."); }
+});
+$('shareClose').addEventListener('click', () => $('shareSheet').close());
+$('shareSheet').addEventListener('close', () => { // closed before anyone opened it: the link stops working
+  const s = shares.get($('shareSheet').dataset.token);
+  if (s && !s.used) shares.delete(s.token);
+});
+function giveShare(s, f) {
+  s.used = true;
+  if ($('shareSheet').open && $('shareSheet').dataset.token === s.token) { $('shareStatus').textContent = `${nameOf(f)} opened it. Sending…`; setTimeout(() => $('shareSheet').open && $('shareSheet').close(), 900); }
+  startSend(f, s.files);
+  shares.delete(s.token);
+}
+function parseGet(text) {
+  const m = /#get=([A-Za-z0-9_-]+)/.exec(String(text || ''));
+  if (!m) return null;
+  try { const o = JSON.parse(dec.decode(unb64u(m[1]))); if (typeof o.i === 'string' && typeof o.p === 'string' && typeof o.t === 'string') return o; } catch (e) {}
+  return null;
+}
+async function useGet(o) {
+  if (o.i === me.id) { toast('That link is for someone else to open.'); return; }
+  if ((await idOf(o.p)) !== o.i) { toast("That link isn't valid."); return; }
+  const known = friends[o.i] && friends[o.i].confirmed;
+  const f = known ? friends[o.i] : (friends[o.i] = { id: o.i, name: cleanName(o.n) || 'Someone', pub: o.p, confirmed: true, temp: true, added: Date.now() });
+  f.getting = Date.now(); // we asked for these: no Accept tap needed
+  toast(`Getting ${o.c > 1 ? (o.c | 0) + ' files' : 'a file'} from ${nameOf(f)}…`);
+  showTab('xfers');
+  for (let i = 0; i < 40 && !relayUp; i++) await sleep(250);
+  await signal(f, { t: 'get', token: o.t, name: me.name }, !known);
+  setTimeout(() => {
+    if (![...xfers.values()].some(x => x.fid === f.id)) toast(`${nameOf(f)}'s Drop didn't answer. The link works once, for 30 minutes, while their Drop is open.`);
+  }, 15000);
+}
+function forgetTemp(fid) {
+  const f = friends[fid];
+  if (!f || !f.temp) return;
+  if ([...xfers.values()].some(x => x.fid === fid && !['done', 'declined', 'cancelled', 'failed'].includes(x.state))) return;
+  delete friends[fid]; keyCache.delete(fid);
+}
+
+// ---------------------------------------------------------------- nearby: people on the same Wi-Fi
+// Phones on one network share one public address. /api/near turns it into a room name (a keyed
+// hash: the address itself never leaves the server), and Drop says "I'm here" in that room while
+// it's open. Sending to someone nearby always asks them first, with the safety code on both screens.
+const nearOn = () => pref('nearby', true);
+let nearRoom = '', nearAt = 0;
+const nearby = new Map(); // id -> { id, pub, name, emoji, seen }
+const nearList = () => [...nearby.values()].filter(n => Date.now() - n.seen < 45000 && !(friends[n.id] && friends[n.id].confirmed && !friends[n.id].temp));
+async function joinNearby() {
+  if (!relayUp || !nearOn()) return;
+  try {
+    const r = await fetch('/api/near', { cache: 'no-store' });
+    const o = await r.json();
+    if (!o.room || !/^[a-f0-9]{16,64}$/.test(o.room)) return;
+    if (o.room !== nearRoom) {
+      if (nearRoom) client.unsubscribe && client.unsubscribe('pr-drop/near/' + nearRoom);
+      nearby.clear();
+      nearRoom = o.room;
+      client.subscribe('pr-drop/near/' + nearRoom);
+    }
+    nearAt = Date.now();
+    sayHere(true);
+  } catch (e) { /* offline, or an older site */ }
+}
+function sayHere(join = false) {
+  if (!nearRoom || !relayUp || document.hidden || !nearOn()) return;
+  client.publish('pr-drop/near/' + nearRoom, JSON.stringify({ t: join ? 'join' : 'here', id: me.id, pub: me.pub, name: me.name, ts: Date.now() }));
+}
+setInterval(() => { if (Date.now() - nearAt > 5 * 60 * 1000) joinNearby(); else sayHere(); renderNearby(); }, 20000);
+window.addEventListener('online', () => { nearRoom = ''; joinNearby(); });
+async function onNear(payload) {
+  let m; try { m = JSON.parse(dec.decode(payload)); } catch (e) { return; }
+  if (!m || m.id === me.id || typeof m.id !== 'string' || typeof m.pub !== 'string' || Math.abs(Date.now() - (m.ts || 0)) > 120000) return;
+  if (m.t === 'bye') { nearby.delete(m.id); renderNearby(); return; }
+  const known = nearby.get(m.id);
+  if (!known || known.pub !== m.pub) { if ((await idOf(m.pub)) !== m.id) return; }
+  nearby.set(m.id, { id: m.id, pub: m.pub, name: cleanName(m.name) || 'Someone', seen: Date.now() });
+  if (m.t === 'join') sayHere(); // say hello back so they see us at once
+  renderNearby();
+}
+function nearFriend(n) {
+  if (friends[n.id] && friends[n.id].confirmed) return friends[n.id];
+  return friends[n.id] = { id: n.id, name: n.name, pub: n.pub, confirmed: true, temp: true, near: true, added: Date.now() };
+}
+let nearSig = '';
+function renderNearby() {
+  const card = $('nearCard'); if (!card) return;
+  const list = nearOn() ? nearList() : [];
+  const sig = JSON.stringify(list.map(n => [n.id, n.name]));
+  card.hidden = !list.length;
+  if (sig === nearSig) return;
+  nearSig = sig;
+  const box = $('nearList'); box.textContent = '';
+  for (const n of list) {
+    const b = el('button', 'q-item'); b.type = 'button';
+    const a = el('span', 'avatar near'); a.textContent = n.name.trim().charAt(0).toUpperCase() || '?';
+    b.append(a, el('span', '', n.name));
+    b.addEventListener('click', () => { tap(); openSend(nearFriend(n)); });
+    box.append(b);
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (nearRoom && relayUp) client.publish('pr-drop/near/' + nearRoom, JSON.stringify({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() })); }
+  else sayHere(true);
+});
+$('prefNearby').checked = nearOn();
+$('prefNearby').addEventListener('change', e => {
+  setPref('nearby', e.target.checked);
+  if (!e.target.checked && nearRoom && relayUp) { client.publish('pr-drop/near/' + nearRoom, JSON.stringify({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() })); }
+  if (e.target.checked) { nearRoom = ''; joinNearby(); }
+  nearSig = ''; renderNearby();
+});
 
 // ---- Viewer: see received photos and videos inside Drop before saving them
 const VIEW_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|heic|heif|mp4|m4v|mov|webm)$/i;
@@ -1997,10 +2336,20 @@ async function start() {
   collectMailbox();
   const inv = parseInvite(location.hash);
   if (inv) { history.replaceState(null, '', location.pathname); useInvite(inv); }
+  const get = parseGet(location.hash);
+  if (get) { history.replaceState(null, '', location.pathname); useGet(get); }
+  restoreQueue().catch(() => {});
   takeShared().catch(() => {});
 }
-window.addEventListener('hashchange', () => { const inv = parseInvite(location.hash); if (inv && me) { history.replaceState(null, '', location.pathname); useInvite(inv); } });
+window.addEventListener('hashchange', () => {
+  if (!me) return;
+  const inv = parseInvite(location.hash), get = parseGet(location.hash);
+  if (inv || get) history.replaceState(null, '', location.pathname);
+  if (inv) useInvite(inv);
+  if (get) useGet(get);
+});
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();
-window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null), newLink, requests, setPush: p => { myPush = validPush(p); renderPush(); leavePushAddress(true); }, collectMailbox }; // for debugging in the console
+window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null), newLink, requests, setPush: p => { myPush = validPush(p); renderPush(); leavePushAddress(true); }, collectMailbox,
+  share: files => createShare(files), near: () => nearList(), nearSend: (id, files) => startSend(nearFriend(nearby.get(id)), files), react: (xid, r) => sendReaction(xfers.get(xid), r) }; // for debugging in the console
 })();

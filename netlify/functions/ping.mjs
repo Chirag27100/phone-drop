@@ -37,7 +37,7 @@ export default async req => {
     t: 'drop',
     from: String(body.from || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32),
     count: Math.max(0, Math.min(10000, Number(body.count) || 0)),
-    k: ['files', 'resume'].includes(body.kind) ? body.kind : 'files', // what the ping is about
+    k: ['files', 'resume', 'ready', 'react'].includes(body.kind) ? body.kind : 'files', // what the ping is about
   });
   try {
     webpush.setVapidDetails(process.env.URL || 'https://example.com', pub, priv); // URL: this site's address (set by Netlify)
