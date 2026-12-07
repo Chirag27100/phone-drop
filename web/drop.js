@@ -1754,7 +1754,6 @@ function renderForYou(fs) {
   if (!standalone()) items.push({ id: 'install', icon: 'phone', round: 'blue', title: 'Put Drop on your home screen',
     sub: isIOS ? 'Tap Share, then Add to Home Screen. It opens like an app and keeps your files safe.' : 'It opens like an app and keeps your friends and files safe.',
     cta: installEvt ? 'Install' : '', fn: installEvt ? async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; fySig = ''; renderHome(); } : null });
-  items.push({ id: 'remote', big: true, title: 'Your phone, as the mouse', sub: 'Phone Remote runs your laptop from the couch. Free.', href: 'https://pocket-remote-cg.netlify.app/' });
   items.push({ id: 'hotspot', icon: 'wifi', round: '', title: 'Sending big videos?', sub: 'Next to each other, turn on Personal Hotspot on one phone: fastest, and no mobile data.' });
   const show = items.filter(i => !off.includes(i.id)).slice(0, 2);
   const sig = JSON.stringify(show.map(i => [i.id, i.cta || '']));
