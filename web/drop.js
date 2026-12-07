@@ -1047,11 +1047,13 @@ function card(x) {
   c.append(head);
   // Each file with its real format and size (shows whether you got the HEIC/HEVC originals)
   const list = el('ul', 'x-files');
-  for (const m of x.meta.slice(0, 4)) {
+  const viewable = x.dir === 'in' && x.state === 'done';
+  x.meta.slice(0, 4).forEach((m, i) => {
     const li = el('li');
     li.append(el('span', 'x-name', m.name), el('span', 'x-fmt', [m.fmt, fmtSize(m.size)].filter(Boolean).join(' · ')));
+    if (viewable && previewable(m)) { li.classList.add('can-view'); li.title = 'View'; li.addEventListener('click', () => openViewer(x, i)); }
     list.append(li);
-  }
+  });
   if (x.meta.length > 4) list.append(el('li', 'x-more', `and ${x.meta.length - 4} more`));
   c.append(list);
   if (['sending', 'receiving', 'lost', 'connecting', 'waiting', 'done'].includes(x.state) || x.done) {
@@ -1068,6 +1070,8 @@ function card(x) {
   if (x.dir === 'in' && x.state === 'done') {
     const canShare = !!(navigator.canShare && navigator.share);
     let hint = '';
+    const nView = x.meta.filter(previewable).length;
+    if (nView) btn(nView > 1 ? `View ${nView}` : 'View', 'quiet', () => openViewer(x));
     if (isIOS && canShare) { // a web page can't write to Photos itself: the share sheet's Save does
       btn('Save to Photos', '', () => saveAll(x, true));
       hint = 'In the sheet, tap Save Image / Save Video (or Save to Files for documents).';
@@ -1746,6 +1750,87 @@ const historyOf = dir => () => { tap(); showTab('history'); const c = document.q
 $('tileReceived').addEventListener('click', historyOf('in'));
 $('tileSent').addEventListener('click', historyOf('out'));
 document.querySelectorAll('.dock .tab[data-tab]').forEach(b => b.addEventListener('click', tap));
+
+// ---- Viewer: see received photos and videos inside Drop before saving them
+const VIEW_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|heic|heif|mp4|m4v|mov|webm)$/i;
+function previewable(m) { return /^(image|video)\//.test(m.type || '') || VIEW_EXT.test(m.name || ''); }
+const isVideo = (m, f) => /^video\//.test(m.type || (f && f.type) || '') || /\.(mp4|m4v|mov|webm)$/i.test(m.name || '');
+let vItems = [], vIndex = 0, vUrl = null, vX = null;
+async function openViewer(x, start = -1) {
+  tap();
+  let files;
+  try { files = await filesOf(x); } catch (e) { toast("Couldn't open the files. They may have been cleared."); return; }
+  vItems = x.meta.map((m, i) => ({ m, i, file: files[i] })).filter(it => it.file && previewable(it.m));
+  if (!vItems.length) { toast("Couldn't open the files. They may have been cleared."); return; }
+  vX = x;
+  vIndex = Math.max(0, vItems.findIndex(it => it.i === start));
+  // the same save action as the card's main button
+  $('vSave').textContent = isIOS && navigator.share ? 'Save to Photos' : isAndroid ? 'Save to Gallery' : 'Download';
+  $('vShare').hidden = !(navigator.canShare && navigator.share) || isIOS;
+  showItem();
+  const v = $('viewer'); if (v.showModal) v.showModal(); else v.setAttribute('open', '');
+}
+function showItem() {
+  if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
+  const { m, file } = vItems[vIndex];
+  vUrl = URL.createObjectURL(file);
+  const st = $('vStage'); st.textContent = '';
+  const cant = () => {
+    st.textContent = '';
+    const box = el('div', 'v-cant');
+    box.append(icon(isVideo(m, file) ? 'xfer' : 'image'), el('b', '', `This ${isVideo(m, file) ? 'video' : 'photo'} can't be shown in this browser`),
+      el('small', '', `${m.fmt || 'This format'} isn't supported here. Save it and open it in your photos app.`));
+    st.append(box);
+  };
+  let media;
+  if (isVideo(m, file)) {
+    media = el('video'); media.controls = true; media.playsInline = true; media.autoplay = true;
+    media.addEventListener('error', cant);
+  } else {
+    media = el('img'); media.alt = m.name; media.decoding = 'async';
+    media.addEventListener('error', cant);
+  }
+  media.src = vUrl;
+  st.append(media);
+  $('vName').textContent = m.name;
+  $('vMeta').textContent = [m.fmt, fmtSize(m.size)].filter(Boolean).join(' · ') + (vItems.length > 1 ? ` · ${vIndex + 1} of ${vItems.length}` : '');
+  $('vPrev').hidden = $('vNext').hidden = vItems.length < 2;
+  $('vPrev').disabled = vIndex === 0; $('vNext').disabled = vIndex === vItems.length - 1;
+}
+function stepViewer(d) {
+  const n = vIndex + d;
+  if (n < 0 || n >= vItems.length) return;
+  vIndex = n; showItem(); tap();
+}
+function closeViewer() { const v = $('viewer'); if (v.open) v.close(); }
+$('viewer').addEventListener('close', () => {
+  const vid = $('vStage').querySelector('video'); if (vid) vid.pause();
+  $('vStage').textContent = '';
+  if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
+  vItems = []; vX = null;
+});
+$('vClose').addEventListener('click', closeViewer);
+$('vPrev').addEventListener('click', () => stepViewer(-1));
+$('vNext').addEventListener('click', () => stepViewer(1));
+$('vSave').addEventListener('click', () => { if (vX) saveAll(vX, isIOS && !!navigator.share); });
+$('vShare').addEventListener('click', () => { if (vX) saveAll(vX, true); });
+$('viewer').addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft') { e.preventDefault(); stepViewer(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); stepViewer(1); }
+});
+// swipe left / right for the next / previous one, down to close
+(() => {
+  let sx = null, sy = 0;
+  const stage = $('vStage');
+  stage.addEventListener('touchstart', e => { if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } else sx = null; }, { passive: true });
+  stage.addEventListener('touchend', e => {
+    if (sx === null) return;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    sx = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) stepViewer(dx < 0 ? 1 : -1);
+    else if (dy > 110 && Math.abs(dy) > Math.abs(dx) * 1.4) closeViewer();
+  }, { passive: true });
+})();
 
 // ---- Swipe a friend row left: Edit / Remove
 const ROW_W = 160;

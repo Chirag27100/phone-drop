@@ -205,6 +205,20 @@
   </div>
   <p class="hint">Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
 </dialog>
+<!-- Viewer: received photos and videos, inside Drop -->
+<dialog class="viewer" id="viewer" aria-labelledby="vName">
+  <div class="v-top">
+    <button class="iconbtn v-btn" id="vClose" type="button" aria-label="Close"><i class="ic" data-ic="back"></i></button>
+    <div class="v-title"><b id="vName"></b><small id="vMeta"></small></div>
+  </div>
+  <div class="v-stage" id="vStage"></div>
+  <button class="v-nav prev" id="vPrev" type="button" aria-label="Previous"><i class="ic" data-ic="back"></i></button>
+  <button class="v-nav next" id="vNext" type="button" aria-label="Next"><i class="ic" data-ic="chev"></i></button>
+  <div class="v-bar">
+    <button class="btn" id="vSave" type="button">Download</button>
+    <button class="btn quiet" id="vShare" type="button">Share…</button>
+  </div>
+</dialog>
 <div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden></div>
 
 <!-- You and settings: profile, two tiles, a plain list; each row opens its own page -->
