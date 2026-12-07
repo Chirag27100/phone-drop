@@ -164,6 +164,7 @@ select { height:36px; border-radius:999px; border:0; background:var(--card-2); c
 .tile b { font-size:16px; font-weight:650; margin-top:16px; }
 .tile small { color:var(--muted); font-size:13px; }
 .bento.two .tile { min-height:150px; }
+#setAdd { grid-column:span 2; min-height:0; }
 
 /* Abstract art (our own shapes, CSS only) */
 .art { position:absolute; pointer-events:none; }
