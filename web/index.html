@@ -73,8 +73,9 @@
 
       <!-- People with Drop open on the same Wi-Fi (not friends) -->
       <div class="card nearcard" id="nearCard" hidden>
-        <p class="label">Nearby</p>
+        <div class="near-head"><p class="label">Nearby</p><button class="near-refresh" id="nearRefresh" type="button" aria-label="Refresh nearby"><i class="ic" data-ic="refresh"></i></button></div>
         <div class="quick" id="nearList"></div>
+        <p class="near-empty" id="nearEmpty" hidden>Nobody nearby yet. Ask them to open Drop, then tap refresh.</p>
         <small class="near-note">On your Wi-Fi right now. They accept each send after checking the safety code.</small>
       </div>
 

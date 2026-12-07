@@ -455,4 +455,10 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 #xInWait:empty { display:none; }
 .avatar.near { background:var(--blue-soft); color:var(--blue); }
 .nearcard { order:3; }
+.near-head { display:flex; align-items:center; justify-content:space-between; }
+.near-refresh { border:0; background:none; color:var(--muted); width:32px; height:32px; margin:-6px -6px -6px 0; display:grid; place-items:center; border-radius:50%; cursor:pointer; }
+.near-refresh .ic { width:18px; height:18px; }
+.near-refresh.spin .ic { animation:nearspin .8s linear infinite; }
+@keyframes nearspin { to { transform:rotate(360deg); } }
+.near-empty { margin:8px 0 0; color:var(--muted); font-size:14px; }
 .near-note { display:block; margin-top:10px; color:var(--muted); font-size:13px; }

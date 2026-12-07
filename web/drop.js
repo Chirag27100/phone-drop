@@ -1616,6 +1616,7 @@ const ICONS = {
   chev: '<path d="m9.5 6 6 6-6 6"/>',
   back: '<path d="m14.5 6-6 6 6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>',
   userplus: '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.6-3.7 3.2-5.5 6.5-5.5 1.6 0 3 .4 4.1 1.2"/><path d="M18 14v6M15 17h6"/>',
   mouse: '<rect x="6.5" y="3" width="11" height="18" rx="5.5"/><path d="M12 7v3"/>',
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -2079,7 +2080,8 @@ function renderNearby() {
   const card = $('nearCard'); if (!card) return;
   const list = nearOn() ? nearList() : [];
   const sig = JSON.stringify(list.map(n => [n.id, n.name]));
-  card.hidden = !list.length;
+  card.hidden = !nearOn();
+  $('nearEmpty').hidden = !!list.length;
   if (sig === nearSig) return;
   nearSig = sig;
   const box = $('nearList'); box.textContent = '';
@@ -2091,6 +2093,13 @@ function renderNearby() {
     box.append(b);
   }
 }
+$('nearRefresh').addEventListener('click', async () => {
+  const b = $('nearRefresh'); if (b.classList.contains('spin')) return;
+  tap(); b.classList.add('spin');
+  nearKey = ''; nearby.clear(); nearSig = ''; renderNearby();
+  await joinNearby();
+  setTimeout(() => b.classList.remove('spin'), 1500);
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (relayUp) nearPub({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() }); }
   else sayHere(true);
