@@ -1815,7 +1815,6 @@ $('heroSend').addEventListener('click', sendSomething);
 $('dockSend').addEventListener('click', sendSomething);
 $('dockMe').addEventListener('click', () => { tap(); openSettings(); });
 $('needsCard').addEventListener('click', () => { tap(); showTab('xfers'); });
-$('tileAdd').addEventListener('click', () => { tap(); openAdd(); });
 $('tileOnline').addEventListener('click', () => { tap(); $('friends').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
 const historyOf = dir => () => { tap(); showTab('history'); const c = document.querySelector(`.chip[data-hf="${dir}"]`); if (c) c.click(); };
 $('tileReceived').addEventListener('click', historyOf('in'));

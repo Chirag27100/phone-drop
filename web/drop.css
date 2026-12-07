@@ -160,7 +160,6 @@ select { height:36px; border-radius:999px; border:0; background:var(--card-2); c
 .bento { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
 .tile { min-height:112px; display:grid; align-content:start; gap:6px; padding:18px; }
 .tile.tall { grid-row:span 2; }
-#tileAdd { grid-column:span 2; min-height:0; }
 .tile .value { font-size:24px; font-weight:700; letter-spacing:-.02em; line-height:1.15; position:relative; z-index:1; }
 .tile b { font-size:16px; font-weight:650; margin-top:16px; }
 .tile small { color:var(--muted); font-size:13px; }
