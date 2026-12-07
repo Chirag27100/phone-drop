@@ -161,7 +161,7 @@ function connectRelay() {
   client.on('connect', () => {
     relayUp = true;
     client.subscribe(TOPIC(me.id));
-    nearRoom = ''; joinNearby();
+    nearKey = ''; joinNearby();
     announce(); render();
   });
   client.on('close', () => { relayUp = false; render(); });
@@ -2022,31 +2022,45 @@ function forgetTemp(fid) {
 // hash: the address itself never leaves the server), and Drop says "I'm here" in that room while
 // it's open. Sending to someone nearby always asks them first, with the safety code on both screens.
 const nearOn = () => pref('nearby', true);
-let nearRoom = '', nearAt = 0;
+let nearRooms = [], nearKey = '', nearAt = 0;
+const nearTopic = r => 'pr-drop/near/' + r;
+const nearPub = o => { for (const r of nearRooms) client.publish(nearTopic(r), JSON.stringify(o)); };
 const nearby = new Map(); // id -> { id, pub, name, emoji, seen }
 const nearList = () => [...nearby.values()].filter(n => Date.now() - n.seen < 45000 && !(friends[n.id] && friends[n.id].confirmed && !friends[n.id].temp));
+// This phone's public address over IPv4 and over IPv6 (either can fail: not every network has both).
+// Phones on one Wi-Fi share each address, but one may reach us over IPv4 and another over IPv6.
+async function myAddress(url) {
+  try {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 3000);
+    const r = await fetch(url, { cache: 'no-store', signal: c.signal }); clearTimeout(t);
+    return (await r.text()).trim().slice(0, 64);
+  } catch (e) { return ''; }
+}
 async function joinNearby() {
   if (!relayUp || !nearOn()) return;
   try {
-    const r = await fetch('/api/near', { cache: 'no-store' });
+    const [v4, v6] = await Promise.all([myAddress('https://api.ipify.org'), myAddress('https://api6.ipify.org')]);
+    const r = await fetch('/api/near', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ v4, v6 }) });
     const o = await r.json();
-    if (!o.room || !/^[a-f0-9]{16,64}$/.test(o.room)) return;
-    if (o.room !== nearRoom) {
-      if (nearRoom) client.unsubscribe && client.unsubscribe('pr-drop/near/' + nearRoom);
+    const rooms = (Array.isArray(o.rooms) ? o.rooms : [o.room]).filter(x => typeof x === 'string' && /^[a-f0-9]{16,64}$/.test(x)).slice(0, 3);
+    if (!rooms.length) return;
+    const key = rooms.slice().sort().join(',');
+    if (key !== nearKey) {
+      for (const old of nearRooms) if (!rooms.includes(old)) client.unsubscribe && client.unsubscribe(nearTopic(old));
       nearby.clear();
-      nearRoom = o.room;
-      client.subscribe('pr-drop/near/' + nearRoom);
+      nearRooms = rooms; nearKey = key;
+      for (const x of rooms) client.subscribe(nearTopic(x));
     }
     nearAt = Date.now();
     sayHere(true);
   } catch (e) { /* offline, or an older site */ }
 }
 function sayHere(join = false) {
-  if (!nearRoom || !relayUp || document.hidden || !nearOn()) return;
-  client.publish('pr-drop/near/' + nearRoom, JSON.stringify({ t: join ? 'join' : 'here', id: me.id, pub: me.pub, name: me.name, ts: Date.now() }));
+  if (!nearRooms.length || !relayUp || document.hidden || !nearOn()) return;
+  nearPub({ t: join ? 'join' : 'here', id: me.id, pub: me.pub, name: me.name, ts: Date.now() });
 }
 setInterval(() => { if (Date.now() - nearAt > 5 * 60 * 1000) joinNearby(); else sayHere(); renderNearby(); }, 20000);
-window.addEventListener('online', () => { nearRoom = ''; joinNearby(); });
+window.addEventListener('online', () => { nearKey = ''; joinNearby(); });
 async function onNear(payload) {
   let m; try { m = JSON.parse(dec.decode(payload)); } catch (e) { return; }
   if (!m || m.id === me.id || typeof m.id !== 'string' || typeof m.pub !== 'string' || Math.abs(Date.now() - (m.ts || 0)) > 120000) return;
@@ -2079,14 +2093,14 @@ function renderNearby() {
   }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (nearRoom && relayUp) client.publish('pr-drop/near/' + nearRoom, JSON.stringify({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() })); }
+  if (document.hidden) { if (relayUp) nearPub({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() }); }
   else sayHere(true);
 });
 $('prefNearby').checked = nearOn();
 $('prefNearby').addEventListener('change', e => {
   setPref('nearby', e.target.checked);
-  if (!e.target.checked && nearRoom && relayUp) { client.publish('pr-drop/near/' + nearRoom, JSON.stringify({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() })); }
-  if (e.target.checked) { nearRoom = ''; joinNearby(); }
+  if (!e.target.checked && relayUp) nearPub({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() });
+  if (e.target.checked) { nearKey = ''; joinNearby(); }
   nearSig = ''; renderNearby();
 });
 
