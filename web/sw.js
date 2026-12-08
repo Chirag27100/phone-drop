@@ -1,6 +1,6 @@
 // Drop service worker: opens instantly (and offline), lets Drop be installed, shows notifications
 // ("Chirag wants to send you 3 files"), streams saved files on laptops, and receives Share -> Drop.
-const CACHE = 'phone-drop-v16';
+const CACHE = 'phone-drop-v17';
 const SHELL = ['/', '/drop.js', '/drop.css', '/theme-boot.js', '/store-worker.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
   '/vendor/mqtt-lite-1.0.js', '/vendor/qrcode-1.4.4.min.js'];
@@ -69,6 +69,7 @@ self.addEventListener('push', e => {
       : d.k === 'resume' ? `${name}'s transfer with you is paused. Tap to open Drop and continue.`
       : d.k === 'ready' ? `${name} opened Drop and is ready for the ${what} you queued. Tap to send them now.`
       : d.k === 'react' ? `${name} reacted to the files you sent. Tap to see.`
+      : d.k === 'ask' ? `${name} is asking you for some files. Tap to choose them.`
       : `${name} wants to send you ${what}. Tap to open Drop.`;
     await self.registration.showNotification('Drop', {
       body, tag: 'drop-' + (d.from || 'x'), renotify: true,

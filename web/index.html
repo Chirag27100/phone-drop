@@ -86,7 +86,10 @@
       <!-- Friends -->
       <div class="sec-head friends-head">
         <p class="label">Friends</p>
-        <button class="link" id="addBtn" type="button"><i class="ic" data-ic="plus"></i>Add</button>
+        <span class="head-links">
+          <button class="link" id="newGroupBtn" type="button"><i class="ic" data-ic="group"></i>New group</button>
+          <button class="link" id="addBtn" type="button"><i class="ic" data-ic="plus"></i>Add</button>
+        </span>
       </div>
       <ul class="card list friends" id="friends"></ul>
       <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
@@ -103,6 +106,7 @@
     <div class="tabpanel two" id="tab-xfers" role="tabpanel" aria-labelledby="tabbtn-xfers" hidden>
       <div class="col">
       <div class="sec-head first"><p class="label">Incoming</p><span class="count" id="inCount"></span></div>
+      <div class="xlist" id="xInAsk"></div>
       <div class="xlist" id="xInWait"></div>
       <div class="xlist" id="xIn"></div>
       <div class="card quietcard" id="noIn">
@@ -112,6 +116,8 @@
       </div>
       <div class="col">
       <div class="sec-head first"><p class="label">Outgoing</p><span class="count" id="outCount"></span></div>
+      <div class="xlist" id="xOutAsk"></div>
+      <div class="xlist" id="xOutGroups"></div>
       <div class="xlist" id="xOut"></div>
       <div class="card quietcard" id="noOut">
         <span class="round"><i class="ic" data-ic="send"></i></span>
@@ -196,6 +202,7 @@
   <div class="list plain">
     <button class="lrow" id="pickMediaBtn" type="button"><span class="round accent"><i class="ic" data-ic="image"></i></span><span class="row-text"><b>Photos and videos</b><small>The originals, never converted</small></span></button>
     <button class="lrow" id="pickFilesBtn" type="button"><span class="round"><i class="ic" data-ic="file"></i></span><span class="row-text"><b>Files and documents</b><small>PDFs, zips, anything</small></span></button>
+    <button class="lrow" id="pickEditBtn" type="button"><span class="round"><i class="ic" data-ic="pen"></i></span><span class="row-text"><b>Edit a photo first</b><small>Crop, turn, draw on it or blur a part</small></span></button>
     <button class="lrow" id="pickScanBtn" type="button"><span class="round"><i class="ic" data-ic="scan"></i></span><span class="row-text"><b>Scan a document</b><small>Pages from the camera, straightened into one PDF</small></span></button>
     <button class="lrow" id="pickFolderBtn" type="button" hidden><span class="round"><i class="ic" data-ic="folder"></i></span><span class="row-text"><b>A whole folder</b><small>Keeps the folders inside</small></span></button>
   </div>
@@ -247,6 +254,10 @@
     <div class="s2-pages" id="s2Pages"></div>
   </div>
   <div class="s2-bar">
+    <div class="s2-lockrow" id="s2LockRow" hidden>
+      <label class="s2-lock"><input type="checkbox" class="switch" id="s2Lock"> <span><i class="ic" data-ic="lock"></i>Lock with a password</span></label>
+      <input id="s2Pass" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" placeholder="Password (4 or more characters)" aria-label="PDF password" hidden>
+    </div>
     <div class="s2-looks" id="s2Looks" role="group" aria-label="Look" hidden>
       <button type="button" data-look="color">Colour</button>
       <button type="button" data-look="clean">Clean</button>
@@ -412,6 +423,68 @@
   <p class="hint">They scan the code (or open the link) and the files come straight to them, encrypted. It works once, for 30 minutes, while Drop stays open here. They aren't added as a friend, and nothing is kept.</p>
 </dialog>
 
+<!-- Ask a friend for files -->
+<dialog class="sheet" id="askSheet" aria-labelledby="askTitle">
+  <div class="sheet-head">
+    <h2 id="askTitle">Ask for files</h2>
+    <button class="iconbtn" id="askClose" aria-label="Close">×</button>
+  </div>
+  <form class="field single" id="askForm" autocomplete="off">
+    <input id="askText" maxlength="120" placeholder="What do you need? e.g. the trip photos" aria-label="What to ask for">
+  </form>
+  <div class="ask-chips" id="askChips">
+    <button type="button" class="chip">Photos from today</button>
+    <button type="button" class="chip">The trip photos</button>
+    <button type="button" class="chip">The videos</button>
+    <button type="button" class="chip">That document</button>
+  </div>
+  <p class="hint" id="askHint">They get a notification with a button to choose files. What they send comes straight in, no Accept needed.</p>
+  <div class="sheet-actions"><button class="btn" id="askSend" type="button">Ask</button></div>
+</dialog>
+
+<!-- A group: a name and its members -->
+<dialog class="sheet" id="groupSheet" aria-labelledby="groupTitle">
+  <div class="sheet-head">
+    <h2 id="groupTitle">New group</h2>
+    <button class="iconbtn" id="groupClose" aria-label="Close">×</button>
+  </div>
+  <div class="field single"><input id="groupName" maxlength="30" placeholder="Name, e.g. Family" aria-label="Group name"></div>
+  <p class="label">Who's in it</p>
+  <div class="ss-people" id="groupPeople"></div>
+  <p class="hint" id="groupHint">One tap on the group sends to everyone in it. Each person gets their own encrypted copy.</p>
+  <div class="sheet-actions">
+    <button class="btn" id="groupSave" type="button">Save group</button>
+    <button class="btn quiet danger" id="groupDelete" type="button" hidden>Delete group</button>
+  </div>
+</dialog>
+
+<!-- Mark up a photo before it's sent: crop, turn, draw, blur -->
+<input type="file" id="pickEdit" accept="image/*" hidden>
+<dialog class="scanner2 editor" id="editor" aria-labelledby="edTitle">
+  <div class="s2-top">
+    <button class="iconbtn v-btn" id="edClose" type="button" aria-label="Close"><i class="ic" data-ic="back"></i></button>
+    <div class="v-title"><b id="edTitle">Edit photo</b><small id="edSub">Pick a tool below</small></div>
+    <button class="iconbtn v-btn" id="edUndo" type="button" aria-label="Undo"><i class="ic" data-ic="undo"></i></button>
+  </div>
+  <div class="s2-stage ed-stage" id="edStage"><canvas id="edCanvas"></canvas><div class="ed-sel" id="edSel" hidden></div></div>
+  <div class="s2-bar">
+    <div class="ed-colors" id="edColors" hidden>
+      <button type="button" data-c="#ff3b30" class="on" aria-label="Red"></button>
+      <button type="button" data-c="#ffd60a" aria-label="Yellow"></button>
+      <button type="button" data-c="#ffffff" aria-label="White"></button>
+      <button type="button" data-c="#111111" aria-label="Black"></button>
+      <button type="button" data-c="#0a84ff" aria-label="Blue"></button>
+    </div>
+    <div class="ed-tools" id="edTools" role="group" aria-label="Tools">
+      <button type="button" data-tool="crop"><i class="ic" data-ic="crop"></i><span>Crop</span></button>
+      <button type="button" data-tool="rotate"><i class="ic" data-ic="rotate"></i><span>Turn</span></button>
+      <button type="button" data-tool="draw"><i class="ic" data-ic="pen"></i><span>Draw</span></button>
+      <button type="button" data-tool="blur"><i class="ic" data-ic="blur"></i><span>Blur</span></button>
+    </div>
+    <div class="s2-btns"><button class="btn" id="edSend" type="button">Send</button></div>
+  </div>
+</dialog>
+
 <!-- A friend: nickname, emoji, colour, safety code -->
 <dialog class="sheet" id="friendSheet" aria-labelledby="friendTitle">
   <div class="sheet-head">
@@ -424,6 +497,12 @@
   <div class="picks" id="friendEmoji"></div>
   <p class="label">Colour</p>
   <div class="picks" id="friendColor"></div>
+  <button class="btn quiet ask-btn" id="friendAsk" type="button"><i class="ic" data-ic="down"></i>Ask for files</button>
+  <label class="lrow fav-row">
+    <span class="round"><i class="ic" data-ic="phone"></i></span>
+    <span class="row-text"><b>One of my devices</b><small>Shows as Me, and files from it come in without asking</small></span>
+    <input type="checkbox" class="switch" id="friendMine">
+  </label>
   <label class="lrow fav-row">
     <span class="round"><i class="ic" data-ic="star"></i></span>
     <span class="row-text"><b>Favourite</b><small>Their files come in without asking you first (when there's room)</small></span>
@@ -449,6 +528,7 @@
   <div class="sheet-actions">
     <button class="btn" id="scanBtn">Scan their code</button>
     <button class="btn quiet" id="copyInvite">Share a link instead</button>
+    <button class="btn quiet" id="linkMine" type="button"><i class="ic" data-ic="phone"></i>Link my other device instead</button>
   </div>
   <p class="hint">A shared link works once, for 24 hours, and you confirm before anyone is added. Only add people you trust: friends can send you files (you still accept each one).</p>
 </dialog>

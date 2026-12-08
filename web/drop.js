@@ -260,12 +260,13 @@ async function onRelay(payload) {
       return;
     }
     if (!invite || msg.token !== invite.token || Date.now() > invite.until) return;
-    f = friends[env.f] = { id: env.f, name: cleanName(msg.name) || 'Friend', pub, confirmed: true, added: Date.now() };
+    f = friends[env.f] = { id: env.f, name: cleanName(msg.name) || 'Friend', pub, confirmed: true, added: Date.now(),
+      ...(invite.mine && msg.mine ? { mine: true } : {}) }; // "link my other device": both sides mark it
     await saveFriends();
     await signal(f, { t: 'welcome', name: me.name });
     leavePushAddress();
     seen.set(f.id, Date.now());
-    toast(`${f.name} added as a friend.`);
+    toast(f.mine ? `${f.name} is linked as one of your devices.` : `${f.name} added as a friend.`);
     closeAdd(); render();
     return;
   }
@@ -277,11 +278,14 @@ async function onRelay(payload) {
     if (JSON.stringify(p) !== JSON.stringify(f.push || null)) { if (p) f.push = p; else delete f.push; saveFriends(); render(); }
   }
   if (msg.queued !== undefined) noteQueued(f, msg.queued);
+  if (Array.isArray(msg.asks)) for (const a of msg.asks.slice(-10)) gotAsk(f, a, true);
   if (Array.isArray(msg.reacts)) for (const r of msg.reacts.slice(-20)) gotReaction(f, r, true);
   if (stored) return;
   switch (msg.t) {
     case 'get': { const s = shares.get(msg.token); if (s && !s.used && s.until > Date.now()) giveShare(s, f); break; }
     case 'react': gotReaction(f, msg, false); break;
+    case 'ask': gotAsk(f, msg, false); break;
+    case 'askx': case 'askno': askClosed(f, msg); break;
     case 'hello': // a friend we already have scanned our code again (they may have lost us)
       if (invite && msg.token === invite.token) closeAdd();
       if (!f.confirmed) { f.confirmed = true; await saveFriends(); }
@@ -326,7 +330,7 @@ const LINK_LIFE = 24 * 60 * 60 * 1000;
 const liveLinks = () => links.filter(l => !l.used && l.until > Date.now());
 const saveLinks = () => idb.set('links', links.filter(l => l.until > Date.now()));
 const inviteUrl = (token = invite.token, until) => `${location.origin}/#add=` +
-  b64u(enc.encode(JSON.stringify({ i: me.id, p: me.pub, n: me.name, t: token, ...(until ? { e: until } : {}) })));
+  b64u(enc.encode(JSON.stringify({ i: me.id, p: me.pub, n: me.name, t: token, ...(until ? { e: until } : {}), ...(invite && invite.mine && !until ? { m: 1 } : {}) })));
 async function newLink() {
   const l = { token: rand(12), until: Date.now() + LINK_LIFE, used: false };
   links.push(l);
@@ -368,12 +372,12 @@ async function useInvite(o) {
   if (isLink && o.e < Date.now()) { toast('That link has expired. Ask for a new one.'); return; }
   // Keep asking until they accept: a live code is good for 10 minutes, a shared link until it expires
   const f = friends[o.i] = { id: o.i, name: cleanName(o.n) || 'Friend', pub: o.p, confirmed: false, added: Date.now(),
-    hello: { token: o.t, until: isLink ? o.e : Date.now() + 10 * 60 * 1000, link: isLink } };
+    hello: { token: o.t, until: isLink ? o.e : Date.now() + 10 * 60 * 1000, link: isLink }, ...(o.m ? { mine: true } : {}) };
   await saveFriends();
   render();
   toast(isLink ? `Request sent to ${f.name}. You'll be added when they open Drop and accept.` : `Adding ${f.name}…`);
   for (let i = 0; i < 20 && !relayUp; i++) await sleep(250);
-  await signal(f, { t: 'hello', token: o.t, name: me.name }, true);
+  await signal(f, { t: 'hello', token: o.t, name: me.name, ...(o.m ? { mine: 1 } : {}) }, true);
   if (!isLink) setTimeout(() => {
     if (friends[o.i] && !friends[o.i].confirmed) toast(`${f.name}'s phone didn't answer. Ask them to keep their code on screen, then scan it again.`);
   }, 15000);
@@ -461,7 +465,7 @@ async function notifyPaused() {
 }
 
 // ---- sending
-async function startSend(f, fileList) {
+async function startSend(f, fileList, extra = null) {
   try {
     const files = [...fileList];
     if (!files.length) return;
@@ -469,6 +473,8 @@ async function startSend(f, fileList) {
     const x = { xid: rand(12), dir: 'out', fid: f.id, temp: !!f.temp, fromName: f.name, files, meta: files.map(fl => ({ name: fl.name, size: fl.size, type: fl.type, fmt: '',
       ...(fl.webkitRelativePath || fl.dropPath ? { path: String(fl.webkitRelativePath || fl.dropPath).slice(0, 400) } : {}) })),
       total: files.reduce((a, fl) => a + fl.size, 0), done: 0, chain: files.map(() => new Map()), at: Date.now(), speed: 0 };
+    if (extra) Object.assign(x, extra); // ans: answering an ask; batch: part of a group send
+    if (!extra || !extra.ans) { const a = Object.values(asksIn).find(q => q.fid === f.id && q.answering); if (a) { x.ans = a.rid; answeredAsk(a); } }
     xfers.set(x.xid, x);
     if (f.near) x.safety = await safetyCode(f); // both screens show it; the other side checks before accepting
     showTab('xfers'); // watch it go
@@ -500,7 +506,7 @@ async function sendOffer(x) {
   await pc.setLocalDescription(await pc.createOffer());
   await gather(pc);
   if (x.pc !== pc) return;
-  const sent = await signal(f, { t: 'offer', xid: x.xid, sdp: pc.localDescription.sdp, files: x.meta, total: x.total, name: me.name }, !!f.temp);
+  const sent = await signal(f, { t: 'offer', xid: x.xid, sdp: pc.localDescription.sdp, files: x.meta, total: x.total, name: me.name, ...(x.ans ? { ans: x.ans } : {}) }, !!f.temp);
   if (!sent) return lost(x, 'Not connected to the internet.');
   x.askedAt = Date.now();
   if (!online(f.id) && !x.pinged && !f.temp) pingFor(x); // their Drop isn't open: ping now, don't wait
@@ -670,7 +676,9 @@ function onOffer(f, m) {
   buzz();
   if (f.near) safetyCode(f).then(c => { x.safety = c; refreshCard(x); });
   // Favourites, and a one-time link we opened ourselves: no Accept tap (someone nearby always asks)
-  const auto = !f.near && (f.fav || f.temp || (f.getting && Date.now() - f.getting < 120000));
+  const answer = typeof m.ans === 'string' && asksOut[m.ans] && asksOut[m.ans].fid === f.id ? asksOut[m.ans] : null;
+  if (answer) { x.answer = answer.text; delete asksOut[m.ans]; saveAsks(); renderAsks(); leavePushAddress(); }
+  const auto = !f.near && (f.fav || f.mine || answer || f.temp || (f.getting && Date.now() - f.getting < 120000));
   // Will it fit? The browser only lets a site use part of the phone's free space.
   const fits = !(navigator.storage && navigator.storage.estimate) ? Promise.resolve(true) : navigator.storage.estimate().then(e => {
     const free = (e.quota || 0) - (e.usage || 0);
@@ -683,7 +691,8 @@ function onOffer(f, m) {
   if (auto) fits.then(ok => {
     if (!ok || x.state !== 'asked') return;
     x.auto = true;
-    toast(f.temp ? `Getting ${x.meta.length === 1 ? x.meta[0].name : x.meta.length + ' files'} from ${nameOf(f)}…` : `${nameOf(f)} is a favourite: receiving automatically.`);
+    toast(f.temp ? `Getting ${x.meta.length === 1 ? x.meta[0].name : x.meta.length + ' files'} from ${nameOf(f)}…`
+      : answer ? `${nameOf(f)} is sending what you asked for: ${answer.text}` : f.mine ? `Receiving from your ${nameOf(f)}…` : `${nameOf(f)} is a favourite: receiving automatically.`);
     accept(x, x.sdp);
   });
 }
@@ -1051,8 +1060,9 @@ function render() {
   const list = $('friends');
   const fs = Object.values(friends).filter(f => !f.temp).sort((a, b) => (!!b.fav - !!a.fav) || nameOf(a).localeCompare(nameOf(b)));
   $('noFriends').hidden = fs.length > 0 || requests.size > 0;
-  const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.nick, f.emoji, f.color, f.confirmed, online(f.id), !!f.push, !!f.fav]), [...requests.keys()]]);
-  if (fsig !== friendsSig) {
+  const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.nick, f.emoji, f.color, f.confirmed, online(f.id), !!f.push, !!f.fav, !!f.mine]), [...requests.keys()], Object.values(groups).map(g => [g.gid, g.name, g.members.join()])]);
+  const rebuilt = fsig !== friendsSig;
+  if (rebuilt) {
     friendsSig = fsig; list.textContent = '';
     // People who opened one of our shared links: add them only if we say so
     for (const r of requests.values()) {
@@ -1080,7 +1090,7 @@ function render() {
       : f.hello.until < Date.now() ? 'The link expired. Ask them for a new one.'
       : f.hello.link ? `Waiting for them to accept (until ${until})` : 'Waiting for them to confirm…';
     const on = f.confirmed && online(f.id);
-    info.append(el('b', '', nameOf(f) + (f.fav ? ' \u2605' : '')), el('small', on ? 'ok' : '', !f.confirmed ? pending : on ? 'Has Drop open' : (f.push ? 'Not open · gets a ping' : "Not open · can't be pinged yet")));
+    info.append(el('b', '', nameOf(f) + (f.fav ? ' \u2605' : '') + (f.mine ? ' \u00b7 your device' : '')), el('small', on ? 'ok' : '', !f.confirmed ? pending : on ? 'Has Drop open' : (f.push ? 'Not open · gets a ping' : "Not open · can't be pinged yet")));
     const send = el('button', 'btn small', 'Send');
     send.disabled = !f.confirmed;
     send.addEventListener('click', () => openSend(f));
@@ -1097,6 +1107,7 @@ function render() {
     swipeRow(li, inner);
     list.append(li);
   }
+  if (rebuilt) renderGroupRows(); // groups first, above the friends
   // transfers: a card is rebuilt only when its state changes; progress is updated in place
   // Incoming waiting for an answer come first, then the newest
   const xs = [...xfers.values()].sort((a, b) => ((b.state === 'asked') - (a.state === 'asked')) || (b.at - a.at));
@@ -1128,6 +1139,7 @@ function render() {
   b.classList.toggle('ask', asked > 0);
   // Someone wants to send us something: bring Transfers forward (once per offer)
   for (const x of xs) if (x.state === 'asked' && !x.shown) { x.shown = true; if (!document.querySelector('dialog[open]')) showTab('xfers'); }
+  renderGroupSends(); renderAsks();
   renderHome();
 }
 let friendsSig = '';
@@ -1236,11 +1248,17 @@ $('pickFilesBtn').addEventListener('click', () => pickWith('pick'));
 $('sendClose').addEventListener('click', () => sendSheet.close());
 for (const id of ['pick', 'pickMedia']) $(id).addEventListener('change', e => {
   if (!e.target.files || !e.target.files.length) return;
-  if (pickFor === LINK) { createShare([...e.target.files]); return; }
-  const f = friends[pickFor];
-  if (!f) { toast('Pick a friend first, then tap Send.'); return; }
-  startSend(f, e.target.files);
+  deliver([...e.target.files]);
 });
+// Files go to whoever the Send sheet was opened for: a friend, a group, or a one-time link
+function deliver(files, target = pickFor) {
+  if (!files.length) return;
+  if (target === LINK) { createShare(files); return; }
+  if (typeof target === 'string' && target.startsWith('g:')) { sendToGroup(groups[target.slice(2)], files); return; }
+  const f = friends[target];
+  if (!f) { toast('Pick a friend first, then tap Send.'); return; }
+  startSend(f, files);
+}
 
 // Add-friend sheet: our code, or scan theirs
 const addSheet = $('addSheet');
@@ -1409,6 +1427,8 @@ async function openFriend(f) {
     co.append(b);
   }
   $('friendFav').checked = !!f.fav;
+  $('friendMine').checked = !!f.mine;
+  $('friendAsk').hidden = !f.confirmed || !!f.temp;
   $('friendCode').textContent = f.confirmed ? await safetyCode(f) : 'Available once they\u2019ve confirmed.';
   const sh = $('friendSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
 }
@@ -1420,6 +1440,7 @@ $('friendSave').addEventListener('click', async () => {
     if (editing.emoji) f.emoji = editing.emoji; else delete f.emoji;
     if (editing.color) f.color = editing.color; else delete f.color;
     if ($('friendFav').checked) f.fav = true; else delete f.fav;
+    if ($('friendMine').checked) f.mine = true; else delete f.mine;
     await saveFriends();
   }
   $('friendSheet').close(); render();
@@ -1593,15 +1614,13 @@ document.addEventListener('drop', async e => {
 // "A whole folder" in the Send sheet (laptops: Chrome, Edge, Firefox, Safari on Mac)
 if ('webkitdirectory' in document.createElement('input') && !isIOS && !isAndroid) $('pickFolderBtn').hidden = false;
 $('pickScanBtn').addEventListener('click', () => { // scan, then it goes to whoever this sheet is for
-  const to = pickFor === LINK ? LINK : friends[pickFor];
+  const to = pickFor === LINK ? LINK : String(pickFor).startsWith('g:') ? pickFor : friends[pickFor];
   if (sendSheet.open) sendSheet.close();
   openScanner(to || null);
 });
 $('pickFolderBtn').addEventListener('click', () => { if (sendSheet.open) sendSheet.close(); $('pickFolder').value = ''; $('pickFolder').click(); });
 $('pickFolder').addEventListener('change', e => {
-  if (pickFor === LINK && e.target.files && e.target.files.length) { createShare([...e.target.files]); return; }
-  const f = friends[pickFor];
-  if (f && e.target.files && e.target.files.length) startSend(f, e.target.files);
+  if (e.target.files && e.target.files.length) deliver([...e.target.files]);
 });
 
 // ---------------------------------------------------------------- app lock
@@ -1710,6 +1729,10 @@ const ICONS = {
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   check: '<path d="m5.5 12.5 4 4 9-9"/>',
+  group: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.3 3-5 6-5s5.4 1.7 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16.5 13.6c2.4.1 4 1.5 4.5 4.2"/>',
+  crop: '<path d="M6 2.5V18h15.5"/><path d="M2.5 6H18v15.5"/>',
+  blur: '<circle cx="7" cy="7" r="1.4"/><circle cx="12" cy="7" r="1.4"/><circle cx="17" cy="7" r="1.4"/><circle cx="7" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="17" cy="12" r="1.4"/><circle cx="7" cy="17" r="1.4"/><circle cx="12" cy="17" r="1.4"/><circle cx="17" cy="17" r="1.4"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   scan: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M4 12h16"/>',
   rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
@@ -1791,7 +1814,7 @@ function renderHome() {
     $('needsSub').textContent = asked.length > 1 ? `And ${asked.length - 1} more. Tap to answer.` : `${fmtSize(x.total)} · tap to accept or decline`;
   }
   // quick send
-  const qs = JSON.stringify(fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id), !!f.fav]));
+  const qs = JSON.stringify([fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id), !!f.fav, !!f.mine]), Object.values(groups).map(g => [g.gid, g.name, g.members.length])]);
   renderNearby();
   if (qs !== quickSig) {
     quickSig = qs;
@@ -1811,7 +1834,25 @@ function renderHome() {
     sc.title = 'Scan a document into a PDF';
     sc.addEventListener('click', () => { tap(); openScanner(null); });
     q.append(add, lk, sc);
-    for (const f of fs) {
+    const mine = fs.filter(f => f.mine);
+    if (mine.length) { // your own devices, as one "Me"
+      const b = el('button', 'q-item'); b.type = 'button';
+      const a = el('span', 'avatar me'); a.textContent = 'Me';
+      if (mine.some(f => online(f.id))) a.classList.add('online');
+      b.append(a, el('span', '', mine.length === 1 ? nameOf(mine[0]) : 'My devices'));
+      b.title = 'Send to your own devices';
+      b.addEventListener('click', () => { tap(); if (mine.length === 1) openSend(mine[0]); else pickFrom('Send to which device?', mine, d => openSend(d)); });
+      q.append(b);
+    }
+    for (const g of Object.values(groups)) {
+      const b = el('button', 'q-item'); b.type = 'button';
+      const a = el('span', 'avatar grp'); a.append(icon('group'));
+      b.append(a, el('span', '', g.name));
+      b.title = `Send to ${g.name} (${g.members.length})`;
+      b.addEventListener('click', () => { tap(); openSendGroup(g); });
+      q.append(b);
+    }
+    for (const f of fs.filter(f => !f.mine)) {
       const b = el('button', 'q-item'); b.type = 'button';
       b.append(avatarOf(f), el('span', '', nameOf(f)));
       b.addEventListener('click', () => { tap(); openSend(f); });
@@ -1993,6 +2034,8 @@ function noteFor(fid) {
   out.queued = qs.length ? { n: qs.reduce((a, x) => a + x.meta.length, 0), size: qs.reduce((a, x) => a + x.total, 0), at: Math.max(...qs.map(x => x.at)) } : null;
   const rs = (sentReacts[fid] || []).filter(o => Date.now() - o.at < 7 * 864e5);
   if (rs.length) out.reacts = rs.map(({ xid, r }) => ({ xid, r }));
+  const as = Object.values(asksOut).filter(a => a.fid === fid && Date.now() - a.at < 3 * 864e5);
+  if (as.length) out.asks = as.map(({ rid, text, at }) => ({ rid, text, at }));
   return out;
 }
 // A friend has files waiting for us: show it, and ping them once so their Drop sends them
@@ -2186,6 +2229,333 @@ $('prefNearby').addEventListener('change', e => {
   nearSig = ''; renderNearby();
 });
 
+// ---------------------------------------------------------------- a plain picker: one of these people
+function pickFrom(title, list, onPick) {
+  $('pickFriendTitle').textContent = title; $('pickFriendNote').textContent = '';
+  const box = $('pickFriendList'); box.textContent = '';
+  for (const f of list) {
+    const b = el('button', 'lrow'); b.type = 'button';
+    const t = el('span', 'row-text'); t.append(el('b', '', nameOf(f)), el('small', '', online(f.id) ? 'Has Drop open' : 'Not open right now'));
+    b.append(avatarOf(f), t, icon('chev', 'chev'));
+    b.addEventListener('click', () => { $('pickFriendSheet').close(); onPick(f); });
+    box.append(b);
+  }
+  const sh = $('pickFriendSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+}
+
+// ---------------------------------------------------------------- my devices
+// "Link my other device" shows a code that marks both devices as yours. Files between your own
+// devices come in without the Accept tap, and they show as Me in Quick send.
+$('linkMine').addEventListener('click', () => {
+  invite = { token: rand(12), until: Date.now() + 10 * 60 * 1000, mine: true };
+  try { $('myQr').innerHTML = qrSvg(inviteUrl()); } catch (e) {}
+  $('addTitle').textContent = 'Link my other device';
+  $('myCodeName').textContent = `Scan this with your other device's Drop`;
+});
+addSheet.addEventListener('close', () => { $('addTitle').textContent = 'Add a friend'; });
+
+// ---------------------------------------------------------------- ask for files
+// "Ask Riya for the trip photos": an encrypted request (and a ping, and a line in our mailbox note
+// if her Drop is closed). She gets a card with Choose files; what she sends comes in without Accept.
+let asksOut = {}, asksIn = {}, asksDone = []; // rid -> { rid, fid, text, at }
+const cleanText = t => String(t || '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+const saveAsks = () => idb.set('asks', { out: asksOut, in: asksIn, done: asksDone.slice(-200) });
+(async () => { const a = (await idb.get('asks')) || {}; asksOut = a.out || {}; asksIn = a.in || {}; asksDone = a.done || []; renderAsks(); })();
+let askFor = null;
+function openAsk(f) {
+  askFor = f;
+  $('askTitle').textContent = `Ask ${nameOf(f)} for files`;
+  $('askText').value = '';
+  $('askHint').textContent = `${nameOf(f)} gets ${f.push ? 'a notification' : 'a card in Drop'} with a button to choose files. What they send comes straight in, no Accept needed.`;
+  const sh = $('askSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+  setTimeout(() => $('askText').focus(), 150);
+}
+$('friendAsk').addEventListener('click', () => { const f = friends[editing && editing.id]; $('friendSheet').close(); if (f) openAsk(f); });
+document.querySelectorAll('#askChips .chip').forEach(c => c.addEventListener('click', () => { $('askText').value = c.textContent; $('askText').focus(); }));
+$('askClose').addEventListener('click', () => $('askSheet').close());
+$('askForm').addEventListener('submit', e => { e.preventDefault(); $('askSend').click(); });
+$('askSend').addEventListener('click', async () => {
+  const f = askFor, text = cleanText($('askText').value) || 'some files';
+  if (!f) return;
+  const a = { rid: rand(9), fid: f.id, text, at: Date.now() };
+  asksOut[a.rid] = a; saveAsks(); renderAsks();
+  $('askSheet').close();
+  await signal(f, { t: 'ask', rid: a.rid, text });
+  leavePushAddress(); // in our note too, in case their Drop is closed
+  if (!online(f.id) && f.push) ping(f.push, me.id, 1, 'ask');
+  toast(`Asked ${nameOf(f)} for ${text}. It comes straight in when they send it.`);
+  showTab('xfers');
+});
+function gotAsk(f, m, quiet) {
+  if (!m || typeof m.rid !== 'string' || asksIn[m.rid] || asksDone.includes(m.rid) || Date.now() - (m.at || Date.now()) > 3 * 864e5) return;
+  asksIn[m.rid] = { rid: m.rid, fid: f.id, text: cleanText(m.text) || 'some files', at: m.at || Date.now() };
+  saveAsks(); renderAsks();
+  if (!quiet) { buzz(); toast(`${nameOf(f)} asks you for ${asksIn[m.rid].text}.`); }
+  if (!document.querySelector('dialog[open]')) showTab('xfers');
+}
+function askClosed(f, m) { // they cancelled their ask, or we said Not now (their side)
+  const a = asksIn[m.rid] || asksOut[m.rid];
+  if (!a || a.fid !== f.id) return;
+  if (asksOut[m.rid] && m.t === 'askno') toast(`${nameOf(f)} can't send ${a.text} right now.`);
+  delete asksIn[m.rid]; delete asksOut[m.rid]; asksDone.push(m.rid); saveAsks(); renderAsks(); leavePushAddress();
+}
+function answeredAsk(a) { delete asksIn[a.rid]; asksDone.push(a.rid); saveAsks(); renderAsks(); }
+function renderAsks() {
+  const inBox = $('xInAsk'), outBox = $('xOutAsk'); if (!inBox) return;
+  inBox.textContent = ''; outBox.textContent = '';
+  for (const a of Object.values(asksIn)) {
+    const f = friends[a.fid]; if (!f) continue;
+    const c = el('div', 'card ask-card mine');
+    const r = el('span', 'round accent'); r.append(icon('down'));
+    const t = el('span', 'row-text'); t.append(el('b', '', `${nameOf(f)} asks for: ${a.text}`), el('small', '', 'Choose the files and they go straight to them.'));
+    const row = el('div', 'x-actions');
+    const go = el('button', 'btn', 'Choose files'); go.type = 'button';
+    go.addEventListener('click', () => { a.answering = true; openSend(f); $('sendTitle').textContent = `For ${nameOf(f)}: ${a.text}`; });
+    const no = el('button', 'btn quiet', 'Not now'); no.type = 'button';
+    no.addEventListener('click', () => { signal(f, { t: 'askno', rid: a.rid }); delete asksIn[a.rid]; asksDone.push(a.rid); saveAsks(); renderAsks(); });
+    row.append(go, no); c.append(r, t, row); inBox.append(c);
+  }
+  for (const a of Object.values(asksOut)) {
+    const f = friends[a.fid]; if (!f) continue;
+    const c = el('div', 'card ask-card');
+    const r = el('span', 'round'); r.append(icon('clock'));
+    const t = el('span', 'row-text'); t.append(el('b', '', `Asked ${nameOf(f)} for: ${a.text}`), el('small', '', 'Waiting for them to send it. It comes in without Accept.'));
+    const x = el('button', 'btn quiet', 'Cancel'); x.type = 'button';
+    x.addEventListener('click', () => { signal(f, { t: 'askx', rid: a.rid }); delete asksOut[a.rid]; saveAsks(); renderAsks(); leavePushAddress(); });
+    c.append(r, t, x); outBox.append(c);
+  }
+  if (inBox.childElementCount) $('noIn').hidden = true;
+  if (outBox.childElementCount) $('noOut').hidden = true;
+}
+// After Choose files, the next send to that friend answers the ask (even if the picker took a while)
+
+// ---------------------------------------------------------------- groups
+// A name and some friends, kept on this phone. Sending to a group starts one transfer per person
+// (each their own encrypted copy); a group card shows who has it.
+let groups = {}; // gid -> { gid, name, members: [fid] }
+(async () => { groups = (await idb.get('groups')) || {}; quickSig = ''; friendsSig = ''; if (me) render(); })();
+const saveGroups = () => { friendsSig = ''; return idb.set('groups', groups); };
+let editingGroup = null;
+const groupPicked = new Set();
+function openGroup(g = null) {
+  editingGroup = g; groupPicked.clear();
+  if (g) g.members.forEach(id => groupPicked.add(id));
+  $('groupTitle').textContent = g ? `Edit ${g.name}` : 'New group';
+  $('groupName').value = g ? g.name : '';
+  $('groupDelete').hidden = !g;
+  const box = $('groupPeople'); box.textContent = '';
+  const fs = confirmedFriends().filter(f => !f.mine);
+  for (const f of fs) {
+    const b = el('button', 'ss-p' + (groupPicked.has(f.id) ? ' on' : '')); b.type = 'button';
+    const tick = el('span', 'ss-tick'); tick.append(icon('check'));
+    b.append(avatarOf(f), tick, el('span', '', nameOf(f)));
+    b.addEventListener('click', () => { tap(); if (groupPicked.has(f.id)) groupPicked.delete(f.id); else groupPicked.add(f.id); b.classList.toggle('on', groupPicked.has(f.id)); });
+    box.append(b);
+  }
+  $('groupHint').textContent = fs.length ? 'One tap on the group sends to everyone in it. Each person gets their own encrypted copy.' : 'Add some friends first, then make a group.';
+  const sh = $('groupSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+}
+$('newGroupBtn').addEventListener('click', () => { tap(); openGroup(); });
+$('groupClose').addEventListener('click', () => $('groupSheet').close());
+$('groupSave').addEventListener('click', () => {
+  const name = cleanName($('groupName').value).slice(0, 30);
+  if (!name) { toast('Give the group a name.'); return; }
+  if (groupPicked.size < 2) { toast('Pick at least two people.'); return; }
+  const g = editingGroup || { gid: rand(6) };
+  g.name = name; g.members = [...groupPicked];
+  groups[g.gid] = g; saveGroups();
+  $('groupSheet').close(); quickSig = ''; render();
+  toast(`${name} saved. Tap it in Quick send to send to everyone.`);
+});
+$('groupDelete').addEventListener('click', () => {
+  if (!editingGroup || !confirm(`Delete the group ${editingGroup.name}? Nobody is removed as a friend.`)) return;
+  delete groups[editingGroup.gid]; saveGroups(); $('groupSheet').close(); quickSig = ''; render();
+});
+function openSendGroup(g) {
+  pickFor = 'g:' + g.gid;
+  $('sendTitle').textContent = `Send to ${g.name} (${g.members.filter(id => friends[id]).length})`;
+  if (sendSheet.showModal) sendSheet.showModal(); else sendSheet.setAttribute('open', '');
+}
+function sendToGroup(g, files) {
+  if (!g) return;
+  const people = g.members.map(id => friends[id]).filter(f => f && f.confirmed);
+  if (!people.length) { toast(`Nobody in ${g.name} is a friend any more.`); return; }
+  const batch = { id: rand(6), gid: g.gid, name: g.name, at: Date.now() };
+  for (const f of people) startSend(f, files, { batch });
+  toast(`Sending to ${g.name}: ${people.length} people.`);
+}
+// Hold a group's tile to edit it
+document.addEventListener('contextmenu', e => {
+  const t = e.target.closest('#quick .q-item'); if (!t) return;
+  const g = Object.values(groups).find(x => t.title.startsWith(`Send to ${x.name} (`)); if (!g) return;
+  e.preventDefault(); openGroup(g);
+});
+(() => { // a long press on touch screens (iOS has no contextmenu event)
+  let timer = null;
+  document.addEventListener('touchstart', e => {
+    const t = e.target.closest && e.target.closest('#quick .q-item'); if (!t) return;
+    const g = Object.values(groups).find(x => t.title.startsWith(`Send to ${x.name} (`)); if (!g) return;
+    timer = setTimeout(() => { timer = 'fired'; openGroup(g); }, 550);
+  }, { passive: true });
+  const stop = e => { if (timer === 'fired') { e.preventDefault && e.cancelable && e.preventDefault(); } clearTimeout(timer); timer = null; };
+  document.addEventListener('touchend', stop); document.addEventListener('touchmove', () => { clearTimeout(timer); timer = null; }, { passive: true });
+})();
+// Group cards in Outgoing: who has it
+function renderGroupSends() {
+  const box = $('xOutGroups'); if (!box) return;
+  const batches = new Map();
+  for (const x of xfers.values()) if (x.dir === 'out' && x.batch) {
+    const b = batches.get(x.batch.id) || { ...x.batch, xs: [] }; b.xs.push(x); batches.set(x.batch.id, b);
+  }
+  const sig = JSON.stringify([...batches.values()].map(b => [b.id, b.xs.map(x => x.state)]));
+  if (sig === renderGroupSends.sig) return;
+  renderGroupSends.sig = sig;
+  box.textContent = '';
+  for (const b of [...batches.values()].sort((p, q) => q.at - p.at)) {
+    const got = b.xs.filter(x => x.state === 'done').length;
+    const c = el('div', 'card group-card');
+    const head = el('div', 'x-head');
+    head.append(el('b', '', `To ${b.name}`), el('small', '', `${got} of ${b.xs.length} received`));
+    const ms = el('div', 'g-members');
+    for (const x of b.xs) {
+      const st = x.state === 'done' ? 'ok' : ['failed', 'declined', 'cancelled'].includes(x.state) ? 'bad' : ['sending', 'connecting'].includes(x.state) ? 'go' : '';
+      const m = el('span', 'g-m ' + st);
+      m.append(el('i', '', st === 'ok' ? '\u2713' : st === 'bad' ? '\u2715' : st === 'go' ? '\u2191' : '\u2026'), el('span', '', nameOf(friends[x.fid] || { name: x.fromName })));
+      ms.append(m);
+    }
+    c.append(head, ms);
+    if (b.xs.every(x => ['done', 'failed', 'declined', 'cancelled'].includes(x.state))) {
+      const clr = el('button', 'btn quiet', 'Clear'); clr.type = 'button'; clr.style.justifySelf = 'start';
+      clr.addEventListener('click', () => { for (const x of b.xs) xfers.delete(x.xid); renderGroupSends.sig = ''; render(); });
+      c.append(clr);
+    }
+    box.append(c);
+  }
+  if (batches.size) $('noOut').hidden = true;
+}
+// The Friends list gets the groups too
+function renderGroupRows() {
+  const list = $('friends'); if (!list) return;
+  list.querySelectorAll('.group-row').forEach(n => n.remove());
+  for (const g of Object.values(groups)) {
+    const li = el('li', 'friend group-row');
+    const inner = el('div', 'f-inner');
+    const a = el('span', 'avatar grp'); a.append(icon('group'));
+    const info = el('div', 'who');
+    info.append(el('b', '', g.name), el('small', '', g.members.map(id => friends[id] ? nameOf(friends[id]) : null).filter(Boolean).join(', ') || 'No members'));
+    info.addEventListener('click', () => openGroup(g)); a.addEventListener('click', () => openGroup(g));
+    const send = el('button', 'btn small', 'Send'); send.addEventListener('click', () => openSendGroup(g));
+    inner.append(a, info, send); li.append(inner); list.prepend(li);
+  }
+}
+
+// ---------------------------------------------------------------- mark up a photo before sending
+// Crop (drag a box), turn, draw (pick a colour), blur (drag over a part: it's pixelated). Undo
+// steps back. The edited photo is sent as a JPEG; untouched, the original goes as it was.
+let ed = null; // { file, cv (current), hist: [], tool, color, view, changed }
+$('pickEditBtn').addEventListener('click', () => { if (sendSheet.open) sendSheet.close(); $('pickEdit').value = ''; $('pickEdit').click(); });
+$('pickEdit').addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0]; if (!file) return;
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (err) { try { bmp = await createImageBitmap(file); } catch (er2) { toast("This browser can't open that photo for editing (HEIC on some phones). Send it as it is."); return; } }
+  const k = Math.min(1, 4096 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  ed = { file, cv, hist: [], tool: null, color: '#ff3b30', view: null, changed: false, target: pickFor };
+  edTool(null);
+  const d = $('editor'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  requestAnimationFrame(edDraw);
+});
+const edCopy = cv => { const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; c.getContext('2d').drawImage(cv, 0, 0); return c; };
+function edPush() { ed.hist.push(edCopy(ed.cv)); if (ed.hist.length > 12) ed.hist.shift(); ed.changed = true; }
+function edTool(t) {
+  if (!ed) return;
+  ed.tool = t;
+  document.querySelectorAll('#edTools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  $('edColors').hidden = t !== 'draw';
+  $('edSel').hidden = true;
+  $('edSub').textContent = t === 'crop' ? 'Drag a box around what to keep' : t === 'draw' ? 'Draw with a finger' : t === 'blur' ? 'Drag over what to hide' : 'Pick a tool below';
+}
+function edDraw() {
+  if (!ed) return;
+  const st = $('edStage'), c = $('edCanvas'), r = st.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+  const s = Math.min(r.width / ed.cv.width, r.height / ed.cv.height), ox = (r.width - ed.cv.width * s) / 2, oy = (r.height - ed.cv.height * s) / 2;
+  ed.view = { s, ox, oy, r };
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
+  g.drawImage(ed.cv, ox, oy, ed.cv.width * s, ed.cv.height * s);
+}
+window.addEventListener('resize', () => { if ($('editor').open) edDraw(); });
+document.querySelectorAll('#edTools button').forEach(b => b.addEventListener('click', () => {
+  if (!ed) return;
+  if (b.dataset.tool === 'rotate') { edPush(); ed.cv = s2Rot90(ed.cv); edDraw(); return; }
+  edTool(ed.tool === b.dataset.tool ? null : b.dataset.tool);
+}));
+document.querySelectorAll('#edColors button').forEach(b => { b.style.background = b.dataset.c; }); // set here: the page's CSP allows no inline styles
+document.querySelectorAll('#edColors button').forEach(b => b.addEventListener('click', () => {
+  if (!ed) return; ed.color = b.dataset.c; document.querySelectorAll('#edColors button').forEach(x => x.classList.toggle('on', x === b));
+}));
+$('edUndo').addEventListener('click', () => { if (ed && ed.hist.length) { ed.cv = ed.hist.pop(); ed.changed = ed.hist.length > 0; edDraw(); } });
+(() => {
+  const st = $('edStage'), sel = $('edSel');
+  let start = null, last = null, rect = null;
+  const toImg = e => { const v = ed.view; return { x: (e.clientX - v.r.left - v.ox) / v.s, y: (e.clientY - v.r.top - v.oy) / v.s }; };
+  const clampP = p => ({ x: Math.max(0, Math.min(ed.cv.width, p.x)), y: Math.max(0, Math.min(ed.cv.height, p.y)) });
+  st.addEventListener('pointerdown', e => {
+    if (!ed || !ed.tool || !ed.view) return;
+    e.preventDefault(); st.setPointerCapture(e.pointerId);
+    start = clampP(toImg(e)); last = start; rect = null;
+    if (ed.tool === 'draw') edPush();
+  });
+  st.addEventListener('pointermove', e => {
+    if (!start || !ed) return;
+    const p = clampP(toImg(e)), v = ed.view;
+    if (ed.tool === 'draw') {
+      const g = ed.cv.getContext('2d');
+      g.strokeStyle = ed.color; g.lineCap = g.lineJoin = 'round'; g.lineWidth = Math.max(4, Math.min(ed.cv.width, ed.cv.height) / 120);
+      g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(p.x, p.y); g.stroke();
+      last = p; edDraw(); return;
+    }
+    const x = Math.min(start.x, p.x), y = Math.min(start.y, p.y), w = Math.abs(p.x - start.x), h = Math.abs(p.y - start.y);
+    rect = w > 8 && h > 8 ? { x, y, w, h } : null;
+    sel.className = 'ed-sel' + (ed.tool === 'blur' ? ' blur' : '');
+    Object.assign(sel.style, { left: (v.ox + x * v.s) + 'px', top: (v.oy + y * v.s) + 'px', width: (w * v.s) + 'px', height: (h * v.s) + 'px' });
+    sel.hidden = !rect;
+  });
+  const end = () => {
+    if (!start || !ed) return;
+    start = null; sel.hidden = true;
+    if (!rect) return;
+    const { x, y, w, h } = { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) };
+    edPush();
+    if (ed.tool === 'crop') {
+      const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(ed.cv, x, y, w, h, 0, 0, w, h);
+      ed.cv = c; edTool(null);
+    } else if (ed.tool === 'blur') { // pixelate: shrink the part a lot, then stretch it back without smoothing
+      const blk = Math.max(8, Math.round(Math.min(ed.cv.width, ed.cv.height) / 45));
+      const sw = Math.max(1, Math.round(w / blk)), sh = Math.max(1, Math.round(h / blk));
+      const t = document.createElement('canvas'); t.width = sw; t.height = sh; t.getContext('2d').drawImage(ed.cv, x, y, w, h, 0, 0, sw, sh);
+      const g = ed.cv.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(t, 0, 0, sw, sh, x, y, w, h); g.imageSmoothingEnabled = true;
+    }
+    rect = null; edDraw();
+  };
+  st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
+})();
+$('edClose').addEventListener('click', () => { if (ed && ed.changed && !confirm('Throw away your changes?')) return; $('editor').close(); });
+$('editor').addEventListener('close', () => { ed = null; });
+$('edSend').addEventListener('click', async () => {
+  if (!ed) return;
+  const target = ed.target;
+  let file = ed.file;
+  if (ed.changed) {
+    const blob = await new Promise(r => ed.cv.toBlob(r, 'image/jpeg', 0.92));
+    file = new File([blob], ed.file.name.replace(/\.[^.]+$/, '') + ' (edited).jpg', { type: 'image/jpeg' });
+  }
+  $('editor').close();
+  deliver([file], target);
+});
+
 // ---------------------------------------------------------------- scanner: pages into one PDF
 // Photograph a page: its corners are found (the biggest bright shape), you can drag them, and it's
 // straightened. Add more pages, pick a look (Colour, Clean: shadows and uneven light evened out,
@@ -2193,6 +2563,7 @@ $('prefNearby').addEventListener('change', e => {
 let s2 = null; // { to, pages: [{ base: canvas, rot }], cur: { work, w, h, pts, view }, look, sel }
 const s2dlg = $('scanner2');
 function openScanner(to) {
+  $('s2Lock').checked = false; $('s2Pass').value = ''; $('s2Pass').hidden = true;
   s2 = { to, pages: [], cur: null, look: pref('scanLook', 'clean'), sel: 0 };
   s2Mode('none');
   $('scanCam').value = ''; $('scanCam').click(); // straight to the camera
@@ -2219,6 +2590,7 @@ function s2Mode(m) {
   s2.mode = m;
   $('s2Adjust').hidden = m !== 'adjust'; $('s2AdjustBtns').hidden = m !== 'adjust';
   $('s2Review').hidden = m !== 'review'; $('s2ReviewBtns').hidden = m !== 'review'; $('s2Looks').hidden = m !== 'review';
+  $('s2LockRow').hidden = m !== 'review';
   const n = s2.pages.length;
   $('scTitle').textContent = m === 'adjust' ? `Page ${n + 1}` : `Scan · ${n} ${n === 1 ? 'page' : 'pages'}`;
   $('s2Sub').textContent = m === 'adjust' ? 'Drag the corners to the page\u2019s edges' : (s2.to === LINK ? 'Send makes a one-time link' : s2.to ? `Send goes to ${nameOf(s2.to)}` : 'Save it, or send it to someone');
@@ -2398,8 +2770,43 @@ $('s2Close').addEventListener('click', () => {
   s2dlg.close();
 });
 s2dlg.addEventListener('close', () => { s2Urls.forEach(u => URL.revokeObjectURL(u)); s2Urls = []; s2 = null; });
-// A small PDF of JPEG pages (each page as wide as A4, as tall as the page is)
-function s2Pdf(pages) {
+// ---- Locking a PDF: the PDF standard's own AES-256 encryption (PDF 2.0, security handler V5/R6),
+// which every current reader (Acrobat, Preview, Chrome, phones' viewers) asks a password for.
+// A random file key encrypts every stream (AES-256-CBC); the password only unlocks that key.
+const u8cat = (...a) => { const out = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of a) { out.set(x, o); o += x.length; } return out; };
+async function aesCbc(key, iv, data, pad) { // pad=false: data is a whole number of blocks, no padding wanted
+  const k = await crypto.subtle.importKey('raw', key, 'AES-CBC', false, ['encrypt']);
+  const out = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, k, data));
+  return pad ? out : out.slice(0, data.length); // WebCrypto always pads; without padding, the blocks before it are the answer
+}
+async function pdfHash(pw, salt, udata) { // ISO 32000-2, algorithm 2.B
+  let k = new Uint8Array(await crypto.subtle.digest('SHA-256', u8cat(pw, salt, udata))), e = null, i = 0;
+  while (i < 64 || e[e.length - 1] > i - 32) {
+    const one = u8cat(pw, k, udata), k1 = new Uint8Array(one.length * 64);
+    for (let j = 0; j < 64; j++) k1.set(one, j * one.length);
+    e = await aesCbc(k.slice(0, 16), k.slice(16, 32), k1, false);
+    let sum = 0; for (let j = 0; j < 16; j++) sum += e[j];
+    k = new Uint8Array(await crypto.subtle.digest(['SHA-256', 'SHA-384', 'SHA-512'][sum % 3], e));
+    i++;
+  }
+  return k.slice(0, 32);
+}
+async function pdfLock(password) {
+  const pw = new TextEncoder().encode(password.normalize('NFKC')).slice(0, 127), rnd = n => crypto.getRandomValues(new Uint8Array(n));
+  const fileKey = rnd(32), zero = new Uint8Array(16), none = new Uint8Array(0);
+  const uvs = rnd(8), uks = rnd(8), ovs = rnd(8), oks = rnd(8);
+  const U = u8cat(await pdfHash(pw, uvs, none), uvs, uks);
+  const UE = await aesCbc(await pdfHash(pw, uks, none), zero, fileKey, false);
+  const O = u8cat(await pdfHash(pw, ovs, U), ovs, oks);           // the owner password is the same one
+  const OE = await aesCbc(await pdfHash(pw, oks, U), zero, fileKey, false);
+  const P = -4;                                                     // everything allowed once it's open
+  const perms = u8cat(new Uint8Array(new Int32Array([P]).buffer), new Uint8Array([255, 255, 255, 255]), new TextEncoder().encode('Tadb'), rnd(4));
+  const Perms = await aesCbc(fileKey, zero, perms, false);
+  return { fileKey, U, UE, O, OE, P, Perms, id: rnd(16) };
+}
+const pdfHex = b => '<' + [...b].map(x => x.toString(16).padStart(2, '0')).join('') + '>';
+// A small PDF of JPEG pages (each page as wide as A4, as tall as the page is); locked if a lock is given
+async function s2Pdf(pages, lock = null) {
   const enc8 = s => new TextEncoder().encode(s), parts = [], offs = [];
   let len = 0;
   const put = x => { const b = typeof x === 'string' ? enc8(x) : x; parts.push(b); len += b.length; };
@@ -2408,17 +2815,26 @@ function s2Pdf(pages) {
   const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
   obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
   obj(2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`);
-  pages.forEach((p, i) => {
-    const n = 3 + i * 3, W = 595.28, H = +(W * p.h / p.w).toFixed(2);
-    const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  // each stream is encrypted on its own (a fresh random IV in front) when the PDF is locked
+  const seal = async data => { if (!lock) return data; const iv = crypto.getRandomValues(new Uint8Array(16)); return u8cat(iv, await aesCbc(lock.fileKey, iv, data, true)); };
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i], n = 3 + i * 3, W = 595.28, H = +(W * p.h / p.w).toFixed(2);
+    const content = await seal(enc8(`q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`)), img = await seal(p.jpg);
     obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${n + 1} 0 R >> >> /Contents ${n + 2} 0 R >>`);
-    obj(n + 1, [`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`, p.jpg, '\nendstream']);
-    obj(n + 2, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
-  });
-  const count = 3 + pages.length * 3, x = len;
+    obj(n + 1, [`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>\nstream\n`, img, '\nendstream']);
+    obj(n + 2, [`<< /Length ${content.length} >>\nstream\n`, content, '\nendstream']);
+  }
+  let count = 3 + pages.length * 3, trailerExtra = '';
+  if (lock) {
+    obj(count, `<< /Filter /Standard /V 5 /R 6 /Length 256 /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >> /StmF /StdCF /StrF /StdCF `
+      + `/O ${pdfHex(lock.O)} /U ${pdfHex(lock.U)} /OE ${pdfHex(lock.OE)} /UE ${pdfHex(lock.UE)} /P ${lock.P} /Perms ${pdfHex(lock.Perms)} /EncryptMetadata true >>`);
+    trailerExtra = ` /Encrypt ${count} 0 R /ID [${pdfHex(lock.id)} ${pdfHex(lock.id)}]`;
+    count++;
+  }
+  const x = len;
   let xref = `xref\n0 ${count}\n0000000000 65535 f \n`;
   for (let i = 1; i < count; i++) xref += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
-  put(xref + `trailer\n<< /Size ${count} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`);
+  put(xref + `trailer\n<< /Size ${count} /Root 1 0 R${trailerExtra} >>\nstartxref\n${x}\n%%EOF\n`);
   return new Blob(parts, { type: 'application/pdf' });
 }
 async function s2File() {
@@ -2430,20 +2846,35 @@ async function s2File() {
   }
   const d = new Date(), z = v => String(v).padStart(2, '0');
   const name = `Scan ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.pdf`;
-  return new File([s2Pdf(pages)], name, { type: 'application/pdf' });
+  const pass = $('s2Lock').checked ? $('s2Pass').value : '';
+  const file = new File([await s2Pdf(pages, pass ? await pdfLock(pass) : null)], name, { type: 'application/pdf' });
+  file.locked = !!pass;
+  return file;
+}
+// Lock: the password must be at least 4 characters; it's never stored or sent anywhere
+$('s2Lock').addEventListener('change', () => {
+  $('s2Pass').hidden = !$('s2Lock').checked;
+  if ($('s2Lock').checked) setTimeout(() => $('s2Pass').focus(), 50);
+});
+function s2LockOk() {
+  if (!$('s2Lock').checked) return true;
+  if ($('s2Pass').value.length >= 4) return true;
+  toast('Type a password of 4 or more characters, or turn the lock off.');
+  $('s2Pass').focus();
+  return false;
 }
 $('s2Save').addEventListener('click', async () => {
-  if (!s2 || !s2.pages.length) return;
+  if (!s2 || !s2.pages.length || !s2LockOk()) return;
   const f = await s2File();
   if ((isIOS || isAndroid) && navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; }
   await download(f);
   toast(`${f.name} saved to Downloads.`);
 });
 $('s2Send').addEventListener('click', async () => {
-  if (!s2 || !s2.pages.length) return;
+  if (!s2 || !s2.pages.length || !s2LockOk()) return;
   const to = s2.to, pages = s2.pages.length, f = await s2File();
   s2dlg.close();
-  if (to === LINK) createShare([f]);
+  if (to === LINK || typeof to === 'string') deliver([f], to); // a one-time link, or a group
   else if (to) startSend(to, [f]);
   else openScanShare(f, pages);
 });
@@ -2478,7 +2909,7 @@ function ssSendLabel() {
 function openScanShare(file, pages) {
   ssFile = file; ssPicked.clear();
   $('ssName').value = file.name.replace(/\.pdf$/i, '');
-  $('ssMeta').textContent = `PDF · ${pages} ${pages === 1 ? 'page' : 'pages'} · ${fmtSize(file.size)}`;
+  $('ssMeta').textContent = `PDF · ${pages} ${pages === 1 ? 'page' : 'pages'} · ${fmtSize(file.size)}` + (file.locked ? ' · locked with a password (tell them the password another way)' : '');
   const fs = confirmedFriends(), favs = fs.filter(f => f.fav), rest = fs.filter(f => !f.fav), near = nearList();
   const fill = (id, list, isNear) => { const box = $(id); box.textContent = ''; for (const f of list) box.append(ssPerson(isNear ? nearFriend(f) : f, isNear)); };
   fill('ssFavs', favs); fill('ssFriends', rest); fill('ssNear', near, true);
