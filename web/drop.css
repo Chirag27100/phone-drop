@@ -582,3 +582,13 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 @media (hover:hover) { .hero-act:hover { filter:brightness(1.06); } }
 
 @media (max-width:370px) { .hero-act .ha-ic { display:none; } .hero-act { padding:6px 14px; } }
+
+/* Send to…: the three choices and their sub-lists */
+#pickFriendList .avatar.accent { background:var(--accent-soft); color:var(--accent); }
+#pickFriendList .avatar.blue { background:rgba(80,140,255,.16); color:#5B8CFF; }
+#pickFriendList .avatar.green { background:rgba(40,190,120,.16); color:var(--ok); }
+#pickFriendList .avatar .ic { width:22px; height:22px; }
+.pick-back { display:inline-flex; align-items:center; gap:4px; border:0; background:none; color:var(--accent); font:inherit; font-size:15px; font-weight:600;
+  padding:0 8px 6px 0; margin-top:-4px; cursor:pointer; }
+.pick-back .ic { width:20px; height:20px; }
+.pick-empty { padding:8px 4px; }

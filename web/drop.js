@@ -1816,7 +1816,7 @@ function renderHome() {
   // quick send
   const qs = JSON.stringify([fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id), !!f.fav, !!f.mine]), Object.values(groups).map(g => [g.gid, g.name, g.members.length])]);
   renderNearby();
-  if (qs !== quickSig) {
+  if (qs !== quickSig && $('quick')) { // (the Quick send row is gone from Home)
     quickSig = qs;
     const q = $('quick'); q.textContent = '';
     const add = el('button', 'q-item add'); add.type = 'button';
@@ -1900,35 +1900,57 @@ function renderForYou(fs) {
   }
 }
 
-// Sending from the big button: pick a friend, then what to send
+// Sending from the big button: three choices first (a one-time link, people nearby, friends),
+// then the people in the one picked
 function friendPicker(title, note, onPick, files = null) {
-  $('pickFriendTitle').textContent = title;
-  $('pickFriendNote').textContent = note || '';
-  const list = $('pickFriendList'); list.textContent = '';
-  const extra = (iconName, b1, s1, fn) => {
-    const b = el('button', 'lrow'); b.type = 'button';
-    const r = el('span', 'avatar'); r.append(icon(iconName));
+  const sh = $('pickFriendSheet'), list = $('pickFriendList');
+  const row = (avatar, b1, s1, fn, cls = '') => {
+    const b = el('button', 'lrow' + (cls ? ' ' + cls : '')); b.type = 'button';
     const t = el('span', 'row-text'); t.append(el('b', '', b1), el('small', '', s1));
-    b.append(r, t, icon('chev', 'chev'));
-    b.addEventListener('click', () => { $('pickFriendSheet').close(); fn(); });
+    b.append(avatar, t, icon('chev', 'chev'));
+    b.addEventListener('click', () => { tap(); fn(); });
     return b;
   };
-  for (const n of nearList()) list.append(extra('wifi', n.name, 'Nearby: on your network right now', () => onPick(nearFriend(n))));
-  list.append(extra('link', 'Someone new', 'A one-time link or QR code. Works once, for 30 minutes.', () => files ? createShare(files) : sendWithLink()));
-  for (const f of confirmedFriends()) {
-    const b = el('button', 'lrow'); b.type = 'button';
-    const t = el('span', 'row-text'); t.append(el('b', '', nameOf(f)), el('small', '', online(f.id) ? 'Has Drop open' : (f.push ? 'Gets a ping to open Drop' : 'Not open right now')));
-    b.append(avatarOf(f), t, icon('chev', 'chev'));
-    b.addEventListener('click', () => { $('pickFriendSheet').close(); onPick(f); });
-    list.append(b);
-  }
-  const sh = $('pickFriendSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+  const round = (name, cls = '') => { const r = el('span', 'avatar' + (cls ? ' ' + cls : '')); r.append(icon(name)); return r; };
+  const pick = f => { sh.close(); onPick(f); };
+  const page = (t, n, items, back) => {
+    $('pickFriendTitle').textContent = t; $('pickFriendNote').textContent = n || ''; $('pickFriendNote').hidden = !n;
+    list.textContent = ''; sh.querySelectorAll('.pick-back').forEach(n => n.remove());
+    if (back) {
+      const b = el('button', 'pick-back'); b.type = 'button'; b.append(icon('back'), el('span', '', 'Back'));
+      b.addEventListener('click', () => { tap(); top(); });
+      $('pickFriendNote').before(b);
+    }
+    list.append(...items);
+  };
+  const near = () => {
+    const ns = nearList();
+    page('People near me', ns.length ? 'On your Wi-Fi right now. They accept after checking the safety code.' : '',
+      ns.length ? ns.map(n => row(round('wifi'), n.name, 'Nearby, on your network', () => pick(nearFriend(n))))
+        : [el('p', 'hint pick-empty', 'Nobody with Drop open on your Wi-Fi right now. Ask them to open Drop on the same network.')], true);
+  };
+  const people = () => {
+    const fs = confirmedFriends().sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || (online(b.id) ? 1 : 0) - (online(a.id) ? 1 : 0));
+    page('Friends', fs.length ? 'Friends with Drop open get it fastest.' : '',
+      fs.length ? fs.map(f => row(avatarOf(f), nameOf(f) + (f.fav ? ' \u2605' : '') + (f.mine ? ' \u00b7 your device' : ''),
+        online(f.id) ? 'Has Drop open' : (f.push ? 'Gets a ping to open Drop' : 'Not open right now'), () => pick(f)))
+        : [row(round('userplus'), 'Add a friend', 'Show your code, or scan theirs.', () => { sh.close(); openAdd(); })], true);
+  };
+  const top = () => {
+    const nn = nearList().length, fs = confirmedFriends(), on = fs.filter(f => online(f.id)).length;
+    page(title, note, [
+      row(round('link', 'accent'), 'Share with a one-time link', 'A link or QR code for anyone. Works once, for 30 minutes.',
+        () => { sh.close(); files ? createShare(files) : sendWithLink(); }),
+      row(round('wifi', 'blue'), 'Share to people near me', nn ? `${nn} on your Wi-Fi right now` : 'Nobody nearby right now', near),
+      row(round('group', 'green'), 'Share to friends', fs.length ? `${fs.length} ${fs.length === 1 ? 'friend' : 'friends'}` + (on ? ` · ${on} with Drop open` : '') : 'Add your first friend', people),
+    ]);
+  };
+  top();
+  if (sh.showModal) { if (!sh.open) sh.showModal(); } else sh.setAttribute('open', '');
 }
 function sendSomething() {
   tap();
-  const fs = confirmedFriends();
-  if (fs.length === 1 && !nearList().length) { openSend(fs[0]); return; }
-  friendPicker('Send to…', 'Friends with Drop open get it fastest.', f => openSend(f));
+  friendPicker('Send to…', '', f => openSend(f));
 }
 $('heroSend').addEventListener('click', sendSomething);
 $('heroScan').addEventListener('click', () => { tap(); openScanner(null); });
