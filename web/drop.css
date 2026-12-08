@@ -497,3 +497,25 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .s2-btns .btn.quiet { background:rgba(255,255,255,.16); color:#fff; }
 .s2-btns .btn:not(.quiet) { background:#fff; color:#111; }
 .s2-btns .btn .ic { width:18px; height:18px; }
+
+/* Share a scanned PDF */
+.ss-file { display:flex; align-items:center; gap:12px; margin:4px 0 6px; }
+.ss-name { flex:1; min-width:0; display:grid; gap:4px; }
+.ss-name input { height:46px; border:0; border-radius:var(--r-sm); padding:0 14px; font:inherit; font-size:15.5px; background:var(--card); color:var(--ink);
+  box-shadow:inset 0 0 0 1px var(--line); outline:none; min-width:0; }
+.ss-name input:focus { box-shadow:inset 0 0 0 2px var(--accent); }
+.ss-name small { color:var(--muted); font-size:12.5px; padding-left:4px; }
+.ss-people { display:flex; flex-wrap:wrap; gap:14px 10px; margin:6px 0 4px; }
+.ss-people:empty { display:none; }
+.ss-p { position:relative; width:64px; display:grid; justify-items:center; gap:6px; border:0; background:none; padding:0; color:var(--ink); font:inherit; cursor:pointer; }
+.ss-p .avatar { width:54px; height:54px; font-size:21px; transition:box-shadow .15s; }
+.ss-p span:last-child { max-width:64px; font-size:12.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ss-p.on .avatar { box-shadow:0 0 0 3px var(--bg), 0 0 0 5px var(--accent); }
+.ss-p.on span:last-child { color:var(--ink); font-weight:600; }
+.ss-p .ss-tick { position:absolute; top:-2px; right:2px; width:22px; height:22px; border-radius:50%; display:none; place-items:center;
+  background:var(--accent); color:var(--accent-ink); box-shadow:0 0 0 2px var(--bg); }
+.ss-p.on .ss-tick { display:grid; }
+.ss-p .ss-tick .ic { width:14px; height:14px; }
+.ss-two { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.ss-two:has(#ssApps[hidden]) { grid-template-columns:1fr; }
+#scanShare .sheet-actions .btn .ic { width:18px; height:18px; }

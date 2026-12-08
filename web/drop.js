@@ -1890,6 +1890,7 @@ function sendSomething() {
   friendPicker('Send to…', 'Friends with Drop open get it fastest.', f => openSend(f));
 }
 $('heroSend').addEventListener('click', sendSomething);
+$('heroScan').addEventListener('click', () => { tap(); openScanner(null); });
 $('dockSend').addEventListener('click', sendSomething);
 $('dockMe').addEventListener('click', () => { tap(); openSettings(); });
 $('needsCard').addEventListener('click', () => { tap(); showTab('xfers'); });
@@ -2440,12 +2441,70 @@ $('s2Save').addEventListener('click', async () => {
 });
 $('s2Send').addEventListener('click', async () => {
   if (!s2 || !s2.pages.length) return;
-  const to = s2.to, f = await s2File();
+  const to = s2.to, pages = s2.pages.length, f = await s2File();
   s2dlg.close();
   if (to === LINK) createShare([f]);
   else if (to) startSend(to, [f]);
-  else friendPicker('Send the scan to…', `${f.name} · ${fmtSize(f.size)}`, fr => startSend(fr, [f]), [f]);
+  else openScanShare(f, pages);
 });
+
+// ---- Share a scanned PDF: rename it, pick several people (favourites first), a one-time link,
+// save it, or hand it to another app
+let ssFile = null;
+const ssSheet = $('scanShare'), ssPicked = new Set();
+function ssCurrent() { // the file under the name typed in the sheet
+  let name = cleanFile($('ssName').value.trim() || ssFile.name.replace(/\.pdf$/i, ''));
+  if (!/\.pdf$/i.test(name)) name += '.pdf';
+  return name === ssFile.name ? ssFile : new File([ssFile], name, { type: 'application/pdf' });
+}
+function ssPerson(f, near) {
+  const b = el('button', 'ss-p'); b.type = 'button';
+  const tick = el('span', 'ss-tick'); tick.append(icon('check'));
+  b.append(avatarOf(f), tick, el('span', '', nameOf(f) + (f.fav ? ' \u2605' : '')));
+  b.title = near ? 'Nearby: they accept after checking the safety code' : (online(f.id) ? 'Has Drop open' : 'Gets it when they open Drop');
+  b.addEventListener('click', () => {
+    tap();
+    if (ssPicked.has(f)) ssPicked.delete(f); else ssPicked.add(f);
+    b.classList.toggle('on', ssPicked.has(f));
+    ssSendLabel();
+  });
+  return b;
+}
+function ssSendLabel() {
+  const n = ssPicked.size, btn = $('ssSend');
+  btn.disabled = !n;
+  btn.textContent = !n ? 'Pick who gets it' : n === 1 ? `Send to ${nameOf([...ssPicked][0])}` : `Send to ${n} people`;
+}
+function openScanShare(file, pages) {
+  ssFile = file; ssPicked.clear();
+  $('ssName').value = file.name.replace(/\.pdf$/i, '');
+  $('ssMeta').textContent = `PDF · ${pages} ${pages === 1 ? 'page' : 'pages'} · ${fmtSize(file.size)}`;
+  const fs = confirmedFriends(), favs = fs.filter(f => f.fav), rest = fs.filter(f => !f.fav), near = nearList();
+  const fill = (id, list, isNear) => { const box = $(id); box.textContent = ''; for (const f of list) box.append(ssPerson(isNear ? nearFriend(f) : f, isNear)); };
+  fill('ssFavs', favs); fill('ssFriends', rest); fill('ssNear', near, true);
+  $('ssFavLabel').hidden = !favs.length; $('ssFriendLabel').hidden = !rest.length; $('ssNearLabel').hidden = !near.length;
+  $('ssFriendLabel').textContent = favs.length ? 'Other friends' : 'Friends';
+  $('ssNoPeople').hidden = !!(fs.length || near.length);
+  $('ssApps').hidden = !(navigator.canShare && navigator.canShare({ files: [file] }));
+  ssSendLabel();
+  if (ssSheet.showModal) ssSheet.showModal(); else ssSheet.setAttribute('open', '');
+}
+$('ssSend').addEventListener('click', () => {
+  if (!ssPicked.size) return;
+  const f = ssCurrent(), who = [...ssPicked];
+  ssSheet.close();
+  for (const p of who) startSend(p, [f]); // each one gets their own transfer
+  if (who.length > 1) toast(`Sending ${f.name} to ${who.length} people.`);
+});
+$('ssLink').addEventListener('click', () => { const f = ssCurrent(); ssSheet.close(); createShare([f]); });
+$('ssSave').addEventListener('click', async () => {
+  const f = ssCurrent();
+  if ((isIOS || isAndroid) && navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; }
+  await download(f);
+  toast(`${f.name} saved to Downloads.`);
+});
+$('ssApps').addEventListener('click', async () => { try { await navigator.share({ files: [ssCurrent()] }); } catch (e) {} });
+$('ssClose').addEventListener('click', () => ssSheet.close());
 
 // ---- Viewer: see received photos and videos inside Drop before saving them
 const VIEW_EXT = /\.(jpe?g|png|gif|webp|avif|bmp|heic|heif|mp4|m4v|mov|webm)$/i;

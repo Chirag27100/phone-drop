@@ -56,6 +56,10 @@
           <i class="strip-ic ic" data-ic="send"></i>
           <span><b>Send files</b><small>Photos, videos, anything. Full quality, straight to a friend.</small></span>
         </button>
+        <button class="strip" id="heroScan" type="button">
+          <i class="strip-ic ic" data-ic="scan"></i>
+          <span><b>Scan &amp; share</b><small>Pages from the camera into one PDF, for friends, favourites or a one-time link.</small></span>
+        </button>
       </div>
 
       <!-- Someone is waiting for an answer -->
@@ -197,6 +201,35 @@
   </div>
   <p class="hint">Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
 </dialog>
+<!-- Share a scanned PDF: name it, pick people (several at once), or a one-time link, or save it -->
+<dialog class="sheet" id="scanShare" aria-labelledby="ssTitle">
+  <div class="sheet-head">
+    <h2 id="ssTitle">Share the scan</h2>
+    <button class="iconbtn" id="ssClose" aria-label="Close">×</button>
+  </div>
+  <div class="ss-file">
+    <span class="round accent"><i class="ic" data-ic="file"></i></span>
+    <div class="ss-name"><input id="ssName" maxlength="80" aria-label="File name" autocomplete="off"><small id="ssMeta"></small></div>
+  </div>
+  <div id="ssPeopleBox">
+    <p class="label" id="ssFavLabel">Favourites</p>
+    <div class="ss-people" id="ssFavs"></div>
+    <p class="label" id="ssFriendLabel">Friends</p>
+    <div class="ss-people" id="ssFriends"></div>
+    <p class="label" id="ssNearLabel">Nearby</p>
+    <div class="ss-people" id="ssNear"></div>
+  </div>
+  <p class="hint" id="ssNoPeople" hidden>No friends yet. Use a one-time link, or add a friend first.</p>
+  <div class="sheet-actions">
+    <button class="btn" id="ssSend" type="button" disabled>Pick who gets it</button>
+    <button class="btn quiet" id="ssLink" type="button"><i class="ic" data-ic="link"></i>One-time link or QR</button>
+    <div class="ss-two">
+      <button class="btn quiet" id="ssSave" type="button">Save to this phone</button>
+      <button class="btn quiet" id="ssApps" type="button" hidden>Other apps…</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- Scanner: photograph pages, straighten them, make one PDF -->
 <input type="file" id="scanCam" accept="image/*" capture="environment" hidden>
 <dialog class="scanner2" id="scanner2" aria-labelledby="scTitle">
