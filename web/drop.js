@@ -1616,7 +1616,7 @@ if ('webkitdirectory' in document.createElement('input') && !isIOS && !isAndroid
 $('pickScanBtn').addEventListener('click', () => { // scan, then it goes to whoever this sheet is for
   const to = pickFor === LINK ? LINK : String(pickFor).startsWith('g:') ? pickFor : friends[pickFor];
   if (sendSheet.open) sendSheet.close();
-  openScanner(to || null);
+  openDocScanner(to || null);
 });
 $('pickFolderBtn').addEventListener('click', () => { if (sendSheet.open) sendSheet.close(); $('pickFolder').value = ''; $('pickFolder').click(); });
 $('pickFolder').addEventListener('change', e => {
@@ -1835,7 +1835,7 @@ function renderHome() {
     const sa = el('span', 'avatar'); sa.append(icon('scan'));
     sc.append(sa, el('span', '', 'Scan'));
     sc.title = 'Scan a document into a PDF';
-    sc.addEventListener('click', () => { tap(); openScanner(null); });
+    sc.addEventListener('click', () => { tap(); openDocScanner(null); });
     q.append(add, lk, sc);
     const mine = fs.filter(f => f.mine);
     if (mine.length) { // your own devices, as one "Me"
@@ -1956,7 +1956,7 @@ function sendSomething() {
   friendPicker('Send to…', '', f => openSend(f));
 }
 $('heroSend').addEventListener('click', sendSomething);
-$('heroScan').addEventListener('click', () => { tap(); openScanner(null); });
+$('heroScan').addEventListener('click', () => { tap(); openDocScanner(null); });
 $('dockSend').addEventListener('click', sendSomething);
 $('dockMe').addEventListener('click', () => { tap(); openSettings(); });
 $('needsCard').addEventListener('click', () => { tap(); showTab('xfers'); });
@@ -2587,7 +2587,7 @@ $('edSend').addEventListener('click', async () => {
 // Black and white), then save the PDF or send it. Everything happens on this phone.
 let s2 = null; // { to, pages: [{ base: canvas, rot }], cur: { work, w, h, pts, view }, look, sel }
 const s2dlg = $('scanner2');
-function openScanner(to) {
+function openDocScanner(to) {
   $('s2Lock').checked = false; $('s2Pass').value = ''; $('s2Pass').hidden = true;
   s2 = { to, pages: [], cur: null, look: pref('scanLook', 'clean'), sel: 0 };
   s2Mode('none');
