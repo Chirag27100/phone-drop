@@ -164,7 +164,7 @@ select { height:36px; border-radius:999px; border:0; background:var(--card-2); c
 .tile b { font-size:16px; font-weight:650; margin-top:16px; }
 .tile small { color:var(--muted); font-size:13px; }
 .bento.two .tile { min-height:150px; }
-#setAdd { grid-column:span 2; min-height:0; }
+#setAdd, #setShareApp { min-height:0; }
 
 /* Abstract art (our own shapes, CSS only) */
 .art { position:absolute; pointer-events:none; }
@@ -592,3 +592,6 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
   padding:0 8px 6px 0; margin-top:-4px; cursor:pointer; }
 .pick-back .ic { width:20px; height:20px; }
 .pick-empty { padding:8px 4px; }
+
+/* Settings: Share Drop */
+.app-url { font-weight:600; color:var(--ink); word-break:break-all; margin-top:-6px; }

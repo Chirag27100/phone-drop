@@ -3165,6 +3165,22 @@ function setPage(id, back = false) {
 }
 document.querySelectorAll('#settingsSheet [data-page]').forEach(b => b.addEventListener('click', () => { tap(); setPage(b.dataset.page); }));
 $('settingsBack').addEventListener('click', () => setPage('setMain', true));
+// Share Drop itself: a link and QR code to the app, for anyone
+const appLink = location.origin + '/';
+$('setShareApp').addEventListener('click', () => {
+  $('appUrl').textContent = appLink.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  if (!$('appQr').firstChild) $('appQr').innerHTML = qrSvg(appLink);
+});
+$('appShare').addEventListener('click', async () => {
+  tap();
+  const data = { title: 'Drop', text: 'Send photos and files to me with Drop: full quality, phone to phone, encrypted.', url: appLink };
+  if (navigator.share) { try { await navigator.share(data); } catch (e) {} return; }
+  $('appCopy').click();
+});
+$('appCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(appLink); toast('Link copied. Paste it in any chat.'); }
+  catch (e) { toast("Couldn't copy. Let them scan the code instead."); }
+});
 settingsSheet.addEventListener('close', () => setPage('setMain'));
 $('setAdd').addEventListener('click', () => { settingsSheet.close(); openAdd(); });
 function renderSetSubs() {

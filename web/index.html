@@ -310,6 +310,10 @@
         <span class="round green"><i class="ic" data-ic="userplus"></i></span>
         <b>Add a friend</b><small>Show or scan a code</small>
       </button>
+      <button class="card tile" id="setShareApp" data-page="setShare" type="button">
+        <span class="round accent"><i class="ic" data-ic="link"></i></span>
+        <b>Share Drop</b><small>A link or QR code to get the app</small>
+      </button>
     </div>
     <p class="label list-label">Settings</p>
     <div class="list plain">
@@ -319,6 +323,17 @@
       <button class="lrow" data-page="setStorage" type="button"><i class="ic" data-ic="box"></i><span class="row-text"><b>Storage</b><small id="storageSub"></small></span></button>
       <button class="lrow" data-page="setHow" type="button"><i class="ic" data-ic="book"></i><span class="row-text"><b>How Drop works</b><small>Sending, hotspot, folders, privacy</small></span></button>
     </div>
+  </div>
+
+  <div class="spage" id="setShare" data-title="Share Drop" hidden>
+    <div class="qr" id="appQr"></div>
+    <p class="qr-name">Get Drop</p>
+    <p class="hint center app-url" id="appUrl"></p>
+    <div class="sheet-actions">
+      <button class="btn" id="appShare" type="button">Share the link</button>
+      <button class="btn quiet" id="appCopy" type="button">Copy link</button>
+    </div>
+    <p class="hint">Anyone can scan the code or open the link to get Drop on their phone or laptop. It's free, with no sign-up. Then add each other as friends to send files.</p>
   </div>
 
   <div class="spage" id="setApp" data-title="App settings" hidden>
