@@ -52,14 +52,16 @@
         <p class="label" id="sumLabel">Shared this month</p>
         <p class="amount" id="sumAmount">0 MB</p>
         <ul class="recent" id="recent"></ul>
-        <button class="strip" id="heroSend" type="button">
-          <i class="strip-ic ic" data-ic="send"></i>
-          <span><b>Send files</b><small>Photos, videos, anything. Full quality, straight to a friend.</small></span>
-        </button>
-        <button class="strip" id="heroScan" type="button">
-          <i class="strip-ic ic" data-ic="scan"></i>
-          <span><b>Scan &amp; share</b><small>Pages from the camera into one PDF, for friends, favourites or a one-time link.</small></span>
-        </button>
+        <div class="hero-acts">
+          <button class="hero-act main" id="heroSend" type="button" title="Photos, videos, anything. Full quality, straight to a friend.">
+            <span class="ha-ic"><i class="ic" data-ic="send"></i></span>
+            <span class="ha-t"><b>Send files</b><small>Full quality</small></span>
+          </button>
+          <button class="hero-act" id="heroScan" type="button" title="Pages from the camera into one PDF, for friends, favourites or a one-time link.">
+            <span class="ha-ic"><i class="ic" data-ic="scan"></i></span>
+            <span class="ha-t"><b>Scan &amp; share</b><small>Pages to PDF</small></span>
+          </button>
+        </div>
       </div>
 
       <!-- Someone is waiting for an answer -->

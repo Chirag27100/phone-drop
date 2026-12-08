@@ -565,3 +565,20 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 #s2Pass { width:min(320px, 100%); height:44px; border:0; border-radius:999px; padding:0 18px; font:inherit; font-size:15px; text-align:center;
   background:rgba(255,255,255,.14); color:#fff; outline:none; }
 #s2Pass:focus { box-shadow:0 0 0 2px var(--accent); }
+
+/* Home: Send files and Scan & share, side by side */
+.hero-acts { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.hero-act { display:flex; align-items:center; gap:8px; min-width:0; padding:6px 10px 6px 6px; min-height:48px; border:0; border-radius:999px;
+  background:var(--card-2); color:var(--ink); font:inherit; text-align:left; cursor:pointer; transition:transform .12s, filter .12s; }
+.hero-act:active { transform:scale(.97); }
+.hero-act .ha-ic { flex:none; width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:var(--accent-soft); color:var(--accent); }
+.hero-act .ha-ic .ic { width:17px; height:17px; }
+.hero-act .ha-t { display:grid; min-width:0; line-height:1.2; }
+.hero-act b { font-size:14px; font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hero-act small { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hero-act.main { background:var(--accent); color:var(--accent-ink); }
+.hero-act.main .ha-ic { background:rgba(255,255,255,.2); color:var(--accent-ink); }
+.hero-act.main small { color:inherit; opacity:.75; }
+@media (hover:hover) { .hero-act:hover { filter:brightness(1.06); } }
+
+@media (max-width:370px) { .hero-act .ha-ic { display:none; } .hero-act { padding:6px 14px; } }
