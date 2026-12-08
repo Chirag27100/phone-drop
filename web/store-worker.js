@@ -22,6 +22,9 @@ self.onmessage = async e => {
       const h = open.get(name);
       if (!h) throw new Error('not open');
       h.write(new Uint8Array(e.data.data), { at: e.data.offset });
+    } else if (op === 'flush') {
+      const h = open.get(name);
+      if (h) h.flush();
     } else if (op === 'close') {
       const h = open.get(name);
       if (h) { h.flush(); h.close(); open.delete(name); }

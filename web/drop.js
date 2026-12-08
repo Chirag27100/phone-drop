@@ -394,6 +394,7 @@ function setState(x, s, note = '') {
   if (['done', 'failed', 'declined', 'cancelled'].includes(s)) {
     if (!x.logged && !x.temp) { x.logged = true; logHistory(x).catch(() => {}); }
     if (x.queued) unqueue(x).catch(() => {});
+    if (x.dir === 'in') partialDrop(x.xid).catch(() => {});
     if (x.temp) setTimeout(() => forgetTemp(x.fid), 4000);
   }
   if (s === 'waiting' && x.dir === 'out' && !x.queued && !x.temp) enqueue(x).catch(() => {}); // they're away: keep it until they're back
@@ -430,6 +431,9 @@ function lost(x, why) {
   if (['done', 'declined', 'cancelled', 'failed'].includes(x.state)) return;
   closePc(x);
   setState(x, 'lost', why || 'Connection lost.');
+  if (x.dir === 'in') checkpoint(x, true);
+  // Still down after a bit: keep our own copy of what we're sending, so it can continue even if Drop is closed meanwhile
+  if (x.dir === 'out' && !x.temp && !x.queued) setTimeout(() => { if (['lost', 'connecting', 'waiting'].includes(x.state)) enqueue(x).catch(() => {}); }, 15000);
   if (x.dir === 'out' && !x.retryTimer) x.retryTimer = setTimeout(() => { x.retryTimer = null; if (x.state === 'lost') sendOffer(x); }, 3000);
   // Still not back after a few seconds, and we're on screen: they probably left Drop. Nudge them.
   setTimeout(() => {
@@ -594,6 +598,58 @@ async function chainAt(x, fi, ci) {
   return state;
 }
 
+// ---- resuming after Drop was closed or the phone restarted
+// A transfer that was cut off is written down every few seconds: which piece each file is at and
+// the running check (the SHA-256 chain) up to there. When the sender comes back, the transfer
+// carries on from that piece instead of starting again. Only the receiver needs this: the sender
+// keeps its own copy of the files (see enqueue) and recomputes its side from them.
+let ckAt = 0, ckBusy = false;
+async function checkpoint(x, force = false) {
+  if (x.dir !== 'in' || x.temp || !x.got || ckBusy) return;
+  if (!['receiving', 'lost', 'connecting'].includes(x.state)) return;
+  if (!force && Date.now() - ckAt < 3000) return;
+  ckAt = Date.now(); ckBusy = true;
+  try {
+    const got = x.got.map(g => ({ ci: g.ci, st: b64u(g.state), ok: !!g.ok })); // taken now, so it matches what's already on disk
+    try { await store.flush(x.xid + '-' + x.fi); } catch (e) { /* not open */ }
+    const list = ((await idb.get('partial')) || []).filter(p => p.xid !== x.xid);
+    list.push({ xid: x.xid, fid: x.fid, from: (friends[x.fid] || {}).name || x.fromName || 'Someone', meta: x.meta, total: x.total, at: x.at, got });
+    await idb.set('partial', list.slice(-20));
+  } catch (e) { /* resuming after a restart just won't be possible */ }
+  finally { ckBusy = false; }
+}
+async function partialDrop(xid) {
+  const list = (await idb.get('partial')) || [];
+  if (list.some(p => p.xid === xid)) await idb.set('partial', list.filter(p => p.xid !== xid));
+}
+// On start: bring back the cut-off transfers whose pieces are still on disk. They wait, as "paused",
+// and carry on by themselves when the sender reopens Drop and offers them again.
+async function restorePartial(have) {
+  const out = [];
+  for (const p of ((await idb.get('partial')) || [])) {
+    if (Date.now() - p.at > KEEP_RECEIVED || !friends[p.fid] || xfers.has(p.xid) || !Array.isArray(p.got) || p.got.length !== p.meta.length) continue;
+    const got = [];
+    for (let i = 0; i < p.meta.length; i++) {
+      const g = p.got[i], name = p.xid + '-' + i;
+      let ci = Math.max(0, g.ci | 0), ok = !!g.ok, state = CHAIN0;
+      try { state = ci ? unb64u(g.st) : CHAIN0; if (state.length !== 32) throw 0; } catch (e) { ci = 0; ok = false; state = CHAIN0; }
+      if (ci > 0 || ok) {
+        let size = -1;
+        try { if (have.has(name)) size = (await store.file(name, 'x', '')).size; } catch (e) {}
+        const need = ok ? p.meta[i].size : Math.min(ci * CHUNK, p.meta[i].size);
+        if (size < need) { ci = 0; ok = false; state = CHAIN0; } // not all on disk: this file starts over
+      }
+      got.push({ ci, state, ok });
+    }
+    const done = got.reduce((a, g, i) => a + (g.ok ? p.meta[i].size : Math.min(g.ci * CHUNK, p.meta[i].size)), 0);
+    const fi = Math.max(0, got.findIndex(g => !g.ok));
+    xfers.set(p.xid, { xid: p.xid, dir: 'in', fid: p.fid, fromName: p.from, meta: p.meta, total: p.total, done, got, fi, at: p.at, speed: 0,
+      state: 'lost', note: `Paused. It continues when ${nameOf(friends[p.fid])} opens Drop again.` });
+    out.push(p);
+  }
+  return out;
+}
+
 // ---- receiving
 function onOffer(f, m) {
   if (typeof m.xid !== 'string' || typeof m.sdp !== 'string' || !Array.isArray(m.files)) return;
@@ -702,6 +758,7 @@ async function accept(x, sdp) {
       g.state = next;
       g.ci++;
       x.done += len;
+      checkpoint(x);
       const now = performance.now();
       if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
     }).catch(err => fail(/quota|space/i.test(`${err.name} ${err.message}`)
@@ -727,6 +784,7 @@ const store = (() => {
     usable: async () => ok != null ? ok : (ok = await call('probe').then(() => true, () => false)),
     open: (name, keep) => call('open', { name, keep }),
     write: (name, offset, data) => call('write', { name, offset, data }, [data]),
+    flush: name => call('flush', { name }),
     close: name => call('close', { name }),
     remove: name => call('delete', { name }),
     list: () => call('list'),
@@ -793,7 +851,9 @@ async function restoreReceived() {
     }
   }
   await idb.set('received', kept);
-  const keep = new Set(kept.flatMap(r => r.meta.map((m, i) => r.xid + '-' + i)));
+  const parts = await restorePartial(have);
+  await idb.set('partial', parts);
+  const keep = new Set([...kept, ...parts].flatMap(r => r.meta.map((m, i) => r.xid + '-' + i)));
   for (const q of (await idb.get('queue')) || []) q.meta.forEach((m, i) => keep.add(qname(q.xid, i)));
   for (const n of names) if (!keep.has(n) && !n.startsWith('.')) store.remove(n).catch(() => {});
   render();
@@ -1295,7 +1355,14 @@ $('nameBtn').addEventListener('click', async () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { if (scanning) stopScanner(); notifyPaused(); return; }
+  if (document.hidden) {
+    if (scanning) stopScanner(); notifyPaused();
+    for (const x of xfers.values()) { // going away: save how far we got, and keep our own copy of what we were sending
+      if (x.dir === 'in') checkpoint(x, true);
+      else if (x.dir === 'out' && !x.temp && ['lost', 'connecting', 'waiting'].includes(x.state)) enqueue(x).catch(() => {});
+    }
+    return;
+  }
   closePausedNote();
   announce(); keepAwake(); collectMailbox();
   for (const x of xfers.values()) if (x.dir === 'out' && x.state === 'lost') sendOffer(x); // back from the background
