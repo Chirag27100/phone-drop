@@ -1745,6 +1745,9 @@ function icon(name, cls = '') { const i = el('i', 'ic ' + cls); i.innerHTML = sv
 document.querySelectorAll('[data-ic]').forEach(i => { i.innerHTML = svgOf(i.dataset.ic); });
 // QR code drawn our way: round dots, rounded corner markers, Drop's mark in the middle
 // (error correction M keeps it readable with the middle covered; round dots stay readable at this density)
+// Drop's mark: a white drop with a down arrow (drawn on the purple square in the middle of every QR code)
+const DROP_MARK = '<path fill="#fff" d="M12 2.6c-.35 0-.68.18-.88.47C8.2 7.2 5.6 10.8 5.6 14.4a6.4 6.4 0 0 0 12.8 0c0-3.6-2.6-7.2-5.52-11.33A1.07 1.07 0 0 0 12 2.6z"/>'
+  + '<path class="qr-logo-arrow" fill="none" stroke="#7A3CFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M12 10.6v6.2M9.4 14.3 12 16.9l2.6-2.6"/>';
 function qrSvg(text) {
   const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
   const n = qr.getModuleCount(), q = 1, size = n + 2 * q;
@@ -1759,7 +1762,7 @@ function qrSvg(text) {
     + `<rect x="${c + q + 2}" y="${r + q + 2}" width="3" height="3" rx="0.9"/>`;
   const m = lo + q - 0.2, ms = L + 0.4;
   const logo = `<rect class="qr-logo" x="${m}" y="${m}" width="${ms}" height="${ms}" rx="${ms * 0.3}"/>`
-    + `<g transform="translate(${m + ms * 0.2} ${m + ms * 0.2}) scale(${(ms * 0.6) / 24})" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${ICONS.send}</g>`;
+    + `<g transform="translate(${m + ms * 0.14} ${m + ms * 0.14}) scale(${(ms * 0.72) / 24})">${DROP_MARK}</g>`;
   return `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="Your Drop code" fill="currentColor">${dots}${eye(0, 0)}${eye(0, n - 7)}${eye(n - 7, 0)}${logo}</svg>`;
 }
 function tap() { try { navigator.vibrate && navigator.vibrate(8); } catch (e) {} }
