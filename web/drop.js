@@ -1592,6 +1592,11 @@ document.addEventListener('drop', async e => {
 });
 // "A whole folder" in the Send sheet (laptops: Chrome, Edge, Firefox, Safari on Mac)
 if ('webkitdirectory' in document.createElement('input') && !isIOS && !isAndroid) $('pickFolderBtn').hidden = false;
+$('pickScanBtn').addEventListener('click', () => { // scan, then it goes to whoever this sheet is for
+  const to = pickFor === LINK ? LINK : friends[pickFor];
+  if (sendSheet.open) sendSheet.close();
+  openScanner(to || null);
+});
 $('pickFolderBtn').addEventListener('click', () => { if (sendSheet.open) sendSheet.close(); $('pickFolder').value = ''; $('pickFolder').click(); });
 $('pickFolder').addEventListener('change', e => {
   if (pickFor === LINK && e.target.files && e.target.files.length) { createShare([...e.target.files]); return; }
@@ -1705,6 +1710,8 @@ const ICONS = {
   phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
   check: '<path d="m5.5 12.5 4 4 9-9"/>',
+  scan: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M4 12h16"/>',
+  rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   alert: '<path d="M12 7.5v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>',
@@ -1798,7 +1805,12 @@ function renderHome() {
     lk.append(la, el('span', '', 'Link'));
     lk.title = 'Send with a one-time link or QR code';
     lk.addEventListener('click', () => { tap(); sendWithLink(); });
-    q.append(add, lk);
+    const sc = el('button', 'q-item add'); sc.type = 'button';
+    const sa = el('span', 'avatar'); sa.append(icon('scan'));
+    sc.append(sa, el('span', '', 'Scan'));
+    sc.title = 'Scan a document into a PDF';
+    sc.addEventListener('click', () => { tap(); openScanner(null); });
+    q.append(add, lk, sc);
     for (const f of fs) {
       const b = el('button', 'q-item'); b.type = 'button';
       b.append(avatarOf(f), el('span', '', nameOf(f)));
@@ -2171,6 +2183,268 @@ $('prefNearby').addEventListener('change', e => {
   if (!e.target.checked && relayUp) nearPub({ t: 'bye', id: me.id, pub: me.pub, ts: Date.now() });
   if (e.target.checked) { nearKey = ''; joinNearby(); }
   nearSig = ''; renderNearby();
+});
+
+// ---------------------------------------------------------------- scanner: pages into one PDF
+// Photograph a page: its corners are found (the biggest bright shape), you can drag them, and it's
+// straightened. Add more pages, pick a look (Colour, Clean: shadows and uneven light evened out,
+// Black and white), then save the PDF or send it. Everything happens on this phone.
+let s2 = null; // { to, pages: [{ base: canvas, rot }], cur: { work, w, h, pts, view }, look, sel }
+const s2dlg = $('scanner2');
+function openScanner(to) {
+  s2 = { to, pages: [], cur: null, look: pref('scanLook', 'clean'), sel: 0 };
+  s2Mode('none');
+  $('scanCam').value = ''; $('scanCam').click(); // straight to the camera
+}
+$('scanCam').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f || !s2) { if (s2 && !s2.pages.length) s2 = null; return; }
+  try { await s2Load(f); } catch (err) { toast("Couldn't open that photo."); }
+});
+async function s2Load(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmp = await createImageBitmap(file); }
+  const k = Math.min(1, 2600 / Math.max(bmp.width, bmp.height));
+  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const work = document.createElement('canvas'); work.width = w; work.height = h;
+  work.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  s2.cur = { work, w, h, pts: s2Corners(work), rot: 0, view: null };
+  if (!s2dlg.open) { if (s2dlg.showModal) s2dlg.showModal(); else s2dlg.setAttribute('open', ''); }
+  s2Mode('adjust');
+}
+function s2Mode(m) {
+  if (!s2) return;
+  s2.mode = m;
+  $('s2Adjust').hidden = m !== 'adjust'; $('s2AdjustBtns').hidden = m !== 'adjust';
+  $('s2Review').hidden = m !== 'review'; $('s2ReviewBtns').hidden = m !== 'review'; $('s2Looks').hidden = m !== 'review';
+  const n = s2.pages.length;
+  $('scTitle').textContent = m === 'adjust' ? `Page ${n + 1}` : `Scan · ${n} ${n === 1 ? 'page' : 'pages'}`;
+  $('s2Sub').textContent = m === 'adjust' ? 'Drag the corners to the page\u2019s edges' : (s2.to === LINK ? 'Send makes a one-time link' : s2.to ? `Send goes to ${nameOf(s2.to)}` : 'Save it, or send it to someone');
+  if (m === 'adjust') requestAnimationFrame(s2Draw);
+  if (m === 'review') s2Review();
+}
+// Corners: the biggest connected bright area (paper on a darker surface), its four extreme points
+function s2Corners(work) {
+  const S = 360 / Math.max(work.width, work.height);
+  const W = Math.max(8, Math.round(work.width * S)), H = Math.max(8, Math.round(work.height * S));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.filter = 'blur(1.5px)'; g.drawImage(work, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, N = W * H, gray = new Uint8Array(N), hist = new Array(256).fill(0);
+  for (let i = 0; i < N; i++) { const v = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8; gray[i] = v; hist[v]++; }
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, best = 0, th = 128; // Otsu
+  for (let i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += i * hist[i];
+    const v = wB * wF * (sB / wB - (sum - sB) / wF) ** 2; if (v > best) { best = v; th = i; } }
+  const lab = new Int32Array(N).fill(-1), q = new Int32Array(N);
+  let bestId = -1, bestN = 0, id = 0;
+  for (let i = 0; i < N; i++) {
+    if (lab[i] !== -1 || gray[i] <= th) continue;
+    let head = 0, tail = 0, n = 0; q[tail++] = i; lab[i] = id;
+    while (head < tail) { const p = q[head++]; n++; const x = p % W, y = (p - x) / W;
+      if (x > 0 && lab[p - 1] === -1 && gray[p - 1] > th) { lab[p - 1] = id; q[tail++] = p - 1; }
+      if (x < W - 1 && lab[p + 1] === -1 && gray[p + 1] > th) { lab[p + 1] = id; q[tail++] = p + 1; }
+      if (y > 0 && lab[p - W] === -1 && gray[p - W] > th) { lab[p - W] = id; q[tail++] = p - W; }
+      if (y < H - 1 && lab[p + W] === -1 && gray[p + W] > th) { lab[p + W] = id; q[tail++] = p + W; } }
+    if (n > bestN) { bestN = n; bestId = id; } id++;
+  }
+  const mx = work.width * 0.08, my = work.height * 0.08;
+  if (bestId < 0 || bestN < N * 0.12 || bestN > N * 0.97)
+    return [{ x: mx, y: my }, { x: work.width - mx, y: my }, { x: work.width - mx, y: work.height - my }, { x: mx, y: work.height - my }];
+  let tl = [1e9], tr = [-1e9], br = [-1e9], bl = [1e9];
+  for (let i = 0; i < N; i++) { if (lab[i] !== bestId) continue; const x = i % W, y = (i - x) / W;
+    if (x + y < tl[0]) tl = [x + y, x, y]; if (x - y > tr[0]) tr = [x - y, x, y];
+    if (x + y > br[0]) br = [x + y, x, y]; if (x - y < bl[0]) bl = [x - y, x, y]; }
+  return [tl, tr, br, bl].map(p => ({ x: (p[1] + 0.5) / S, y: (p[2] + 0.5) / S }));
+}
+function s2Draw() {
+  const c = s2 && s2.cur; if (!c || s2.mode !== 'adjust') return;
+  const stage = $('s2Adjust'), cv = $('s2Canvas'), r = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  const s = Math.min(r.width / c.w, r.height / c.h), ox = (r.width - c.w * s) / 2, oy = (r.height - c.h * s) / 2;
+  c.view = { s, ox, oy };
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
+  g.drawImage(c.work, ox, oy, c.w * s, c.h * s);
+  const P = c.pts.map(p => [ox + p.x * s, oy + p.y * s]);
+  g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.rect(0, 0, r.width, r.height);
+  g.moveTo(...P[0]); for (const p of [P[3], P[2], P[1]]) g.lineTo(...p); g.closePath(); g.fill('evenodd');
+  g.strokeStyle = '#A472FF'; g.lineWidth = 3; g.beginPath(); g.moveTo(...P[0]); for (const p of P.slice(1)) g.lineTo(...p); g.closePath(); g.stroke();
+  document.querySelectorAll('.s2-h').forEach((h, i) => { h.style.left = P[i][0] + 'px'; h.style.top = P[i][1] + 'px'; });
+}
+window.addEventListener('resize', () => { if (s2dlg.open) s2Draw(); });
+document.querySelectorAll('.s2-h').forEach(h => {
+  const i = +h.dataset.i;
+  h.addEventListener('pointerdown', e => { e.preventDefault(); h.setPointerCapture(e.pointerId); h.dragging = true; });
+  h.addEventListener('pointermove', e => {
+    const c = s2 && s2.cur; if (!h.dragging || !c || !c.view) return;
+    const r = $('s2Adjust').getBoundingClientRect(), v = c.view;
+    c.pts[i] = { x: Math.max(0, Math.min(c.w, (e.clientX - r.left - v.ox) / v.s)), y: Math.max(0, Math.min(c.h, (e.clientY - r.top - v.oy) / v.s)) };
+    s2Draw();
+  });
+  const up = () => { h.dragging = false; };
+  h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+});
+// Straighten: the homography from the output rectangle onto the four corners, sampled bilinearly
+function s2Homography(src, W, H) {
+  const dst = [[0, 0], [W, 0], [W, H], [0, H]], A = [], b = [];
+  for (let k = 0; k < 4; k++) { const [x, y] = dst[k], { x: u, y: v } = src[k];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u); A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v); }
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; } }
+  return b.map((v, i) => v / A[i][i]);
+}
+function s2Straighten(c) {
+  const [tl, tr, br, bl] = c.pts, d = (a, e) => Math.hypot(a.x - e.x, a.y - e.y);
+  let W = Math.max(d(tl, tr), d(bl, br)), H = Math.max(d(tl, bl), d(tr, br));
+  const k = Math.min(1, 2200 / Math.max(W, H)); W = Math.max(16, Math.round(W * k)); H = Math.max(16, Math.round(H * k));
+  const h = s2Homography(c.pts, W, H);
+  const src = c.work.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.w, c.h).data, sw = c.w, sh = c.h;
+  const out = new ImageData(W, H), o = out.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const z = h[6] * x + h[7] * y + 1, u = (h[0] * x + h[1] * y + h[2]) / z, v = (h[3] * x + h[4] * y + h[5]) / z;
+    const x0 = Math.max(0, Math.min(sw - 2, Math.floor(u))), y0 = Math.max(0, Math.min(sh - 2, Math.floor(v)));
+    const fx = Math.min(1, Math.max(0, u - x0)), fy = Math.min(1, Math.max(0, v - y0));
+    const i00 = (y0 * sw + x0) * 4, i10 = i00 + 4, i01 = i00 + sw * 4, i11 = i01 + 4, j = (y * W + x) * 4;
+    for (let ch = 0; ch < 3; ch++) o[j + ch] = (src[i00 + ch] * (1 - fx) + src[i10 + ch] * fx) * (1 - fy) + (src[i01 + ch] * (1 - fx) + src[i11 + ch] * fx) * fy;
+    o[j + 3] = 255;
+  }
+  let cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').putImageData(out, 0, 0);
+  for (let r = 0; r < (c.rot || 0); r++) cv = s2Rot90(cv);
+  return cv;
+}
+function s2Rot90(cv) {
+  const r = document.createElement('canvas'); r.width = cv.height; r.height = cv.width;
+  const g = r.getContext('2d'); g.translate(r.width, 0); g.rotate(Math.PI / 2); g.drawImage(cv, 0, 0);
+  return r;
+}
+// The looks. Clean divides by a blurred copy of the page first, so shadows and uneven light go flat.
+function s2Look(base, look) {
+  const W = base.width, H = base.height;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(base, 0, 0);
+  const img = g.getImageData(0, 0, W, H), o = img.data, n = W * H;
+  if (look === 'clean' || look === 'bw') {
+    const bw = Math.max(8, Math.round(W / 24)), bh = Math.max(8, Math.round(H / 24));
+    const sm = document.createElement('canvas'); sm.width = bw; sm.height = bh;
+    const sg = sm.getContext('2d', { willReadFrequently: true }); sg.filter = 'blur(2px)'; sg.drawImage(base, 0, 0, bw, bh);
+    const big = document.createElement('canvas'); big.width = W; big.height = H;
+    const bg2 = big.getContext('2d', { willReadFrequently: true }); bg2.imageSmoothingQuality = 'high'; bg2.drawImage(sm, 0, 0, W, H);
+    const bgd = bg2.getImageData(0, 0, W, H).data;
+    for (let i = 0; i < n; i++) {
+      const j = i * 4;
+      if (look === 'bw') {
+        const lum = (o[j] * 77 + o[j + 1] * 150 + o[j + 2] * 29) >> 8, bl = Math.max(24, (bgd[j] * 77 + bgd[j + 1] * 150 + bgd[j + 2] * 29) >> 8);
+        let t = Math.min(1, lum / bl); t = (t - 0.55) / 0.35; t = t < 0 ? 0 : t > 1 ? 1 : t; t = t * t * (3 - 2 * t);
+        o[j] = o[j + 1] = o[j + 2] = t * 255;
+      } else for (let ch = 0; ch < 3; ch++) {
+        let t = Math.min(1.08, o[j + ch] / Math.max(24, bgd[j + ch])); t = (t - 0.25) / 0.72; o[j + ch] = Math.max(0, Math.min(255, t * 255));
+      }
+    }
+  } else { // Colour: a gentle per-channel levels
+    const hs = [0, 1, 2].map(() => new Array(256).fill(0));
+    for (let i = 0; i < n; i++) { const j = i * 4; hs[0][o[j]]++; hs[1][o[j + 1]]++; hs[2][o[j + 2]]++; }
+    const pct = (h, p) => { let a = 0; for (let i = 0; i < 256; i++) { a += h[i]; if (a >= n * p) return i; } return 255; };
+    const lv = hs.map(h => { const lo = pct(h, 0.01), hi = Math.max(lo + 40, pct(h, 0.97)); return [lo, 255 / (hi - lo)]; });
+    for (let i = 0; i < n; i++) { const j = i * 4; for (let ch = 0; ch < 3; ch++) o[j + ch] = Math.max(0, Math.min(255, (o[j + ch] - lv[ch][0]) * lv[ch][1])); }
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+const s2Url = cv => new Promise(res => cv.toBlob(b => res(URL.createObjectURL(b)), 'image/jpeg', 0.85));
+let s2Urls = [];
+async function s2Review() {
+  s2Urls.forEach(u => URL.revokeObjectURL(u)); s2Urls = [];
+  document.querySelectorAll('#s2Looks button').forEach(b => b.classList.toggle('on', b.dataset.look === s2.look));
+  const box = $('s2Pages'); box.textContent = '';
+  s2.sel = Math.min(s2.sel, s2.pages.length - 1);
+  for (let i = 0; i < s2.pages.length; i++) {
+    const p = s2.pages[i];
+    const t = document.createElement('canvas'), k = 160 / Math.max(p.base.width, p.base.height);
+    t.width = Math.round(p.base.width * k); t.height = Math.round(p.base.height * k); t.getContext('2d').drawImage(p.base, 0, 0, t.width, t.height);
+    const url = await s2Url(s2Look(t, s2.look)); s2Urls.push(url);
+    const b = el('button', 's2-pg' + (i === s2.sel ? ' on' : '')); b.type = 'button';
+    const im = el('img'); im.src = url; im.alt = 'Page ' + (i + 1);
+    const del = el('button', 's2-del', '\u00d7'); del.type = 'button'; del.setAttribute('aria-label', 'Remove page ' + (i + 1));
+    del.addEventListener('click', e => { e.stopPropagation(); s2.pages.splice(i, 1); if (!s2.pages.length) { s2.cur = null; $('scanCam').click(); return; } s2Review(); });
+    b.append(im, el('i', '', String(i + 1)), del);
+    b.addEventListener('click', () => { s2.sel = i; s2Review(); });
+    box.append(b);
+  }
+  const big = await s2Url(s2Look(s2.pages[s2.sel].base, s2.look)); s2Urls.push(big);
+  $('s2Big').src = big;
+}
+document.querySelectorAll('#s2Looks button').forEach(b => b.addEventListener('click', () => { s2.look = b.dataset.look; setPref('scanLook', s2.look); s2Review(); }));
+$('s2Keep').addEventListener('click', () => {
+  if (!s2 || !s2.cur) return;
+  $('s2Keep').disabled = true;
+  setTimeout(() => { // let the button show it's working; straightening a 12 MP photo takes a moment
+    try { s2.pages.push({ base: s2Straighten(s2.cur) }); s2.sel = s2.pages.length - 1; s2.cur = null; s2Mode('review'); }
+    finally { $('s2Keep').disabled = false; }
+  }, 30);
+});
+$('s2Rotate').addEventListener('click', () => {
+  const c = s2 && s2.cur; if (!c) return;
+  c.rot = ((c.rot || 0) + 1) % 4;
+  toast(c.rot ? `The page will be turned ${c.rot * 90}\u00b0` : 'Not turned');
+});
+$('s2Retake').addEventListener('click', () => { $('scanCam').click(); });
+$('s2More').addEventListener('click', () => { $('scanCam').click(); });
+$('s2Close').addEventListener('click', () => {
+  if (s2 && s2.mode === 'adjust' && s2.pages.length) { s2.cur = null; s2Mode('review'); return; } // back from a new page to the pages
+  if (s2 && s2.pages.length && !confirm('Throw away this scan?')) return;
+  s2dlg.close();
+});
+s2dlg.addEventListener('close', () => { s2Urls.forEach(u => URL.revokeObjectURL(u)); s2Urls = []; s2 = null; });
+// A small PDF of JPEG pages (each page as wide as A4, as tall as the page is)
+function s2Pdf(pages) {
+  const enc8 = s => new TextEncoder().encode(s), parts = [], offs = [];
+  let len = 0;
+  const put = x => { const b = typeof x === 'string' ? enc8(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; put(`${n} 0 obj\n`); for (const b of [].concat(body)) put(b); put('\nendobj\n'); };
+  put('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n');
+  const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`);
+  pages.forEach((p, i) => {
+    const n = 3 + i * 3, W = 595.28, H = +(W * p.h / p.w).toFixed(2);
+    const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    obj(n, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${n + 1} 0 R >> >> /Contents ${n + 2} 0 R >>`);
+    obj(n + 1, [`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`, p.jpg, '\nendstream']);
+    obj(n + 2, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  });
+  const count = 3 + pages.length * 3, x = len;
+  let xref = `xref\n0 ${count}\n0000000000 65535 f \n`;
+  for (let i = 1; i < count; i++) xref += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
+  put(xref + `trailer\n<< /Size ${count} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+async function s2File() {
+  const pages = [];
+  for (const p of s2.pages) {
+    const cv = s2Look(p.base, s2.look);
+    const b = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85));
+    pages.push({ jpg: new Uint8Array(await b.arrayBuffer()), w: cv.width, h: cv.height });
+  }
+  const d = new Date(), z = v => String(v).padStart(2, '0');
+  const name = `Scan ${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.pdf`;
+  return new File([s2Pdf(pages)], name, { type: 'application/pdf' });
+}
+$('s2Save').addEventListener('click', async () => {
+  if (!s2 || !s2.pages.length) return;
+  const f = await s2File();
+  if ((isIOS || isAndroid) && navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; }
+  await download(f);
+  toast(`${f.name} saved to Downloads.`);
+});
+$('s2Send').addEventListener('click', async () => {
+  if (!s2 || !s2.pages.length) return;
+  const to = s2.to, f = await s2File();
+  s2dlg.close();
+  if (to === LINK) createShare([f]);
+  else if (to) startSend(to, [f]);
+  else friendPicker('Send the scan to…', `${f.name} · ${fmtSize(f.size)}`, fr => startSend(fr, [f]), [f]);
 });
 
 // ---- Viewer: see received photos and videos inside Drop before saving them

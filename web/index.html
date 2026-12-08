@@ -192,9 +192,44 @@
   <div class="list plain">
     <button class="lrow" id="pickMediaBtn" type="button"><span class="round accent"><i class="ic" data-ic="image"></i></span><span class="row-text"><b>Photos and videos</b><small>The originals, never converted</small></span></button>
     <button class="lrow" id="pickFilesBtn" type="button"><span class="round"><i class="ic" data-ic="file"></i></span><span class="row-text"><b>Files and documents</b><small>PDFs, zips, anything</small></span></button>
+    <button class="lrow" id="pickScanBtn" type="button"><span class="round"><i class="ic" data-ic="scan"></i></span><span class="row-text"><b>Scan a document</b><small>Pages from the camera, straightened into one PDF</small></span></button>
     <button class="lrow" id="pickFolderBtn" type="button" hidden><span class="round"><i class="ic" data-ic="folder"></i></span><span class="row-text"><b>A whole folder</b><small>Keeps the folders inside</small></span></button>
   </div>
   <p class="hint">Each file shows its format before it goes: an iPhone photo should say <b>HEIC</b> and a video <b>HEVC</b>.</p>
+</dialog>
+<!-- Scanner: photograph pages, straighten them, make one PDF -->
+<input type="file" id="scanCam" accept="image/*" capture="environment" hidden>
+<dialog class="scanner2" id="scanner2" aria-labelledby="scTitle">
+  <div class="s2-top">
+    <button class="iconbtn v-btn" id="s2Close" type="button" aria-label="Close"><i class="ic" data-ic="back"></i></button>
+    <div class="v-title"><b id="scTitle">Scan</b><small id="s2Sub"></small></div>
+  </div>
+  <!-- one page: drag the corners -->
+  <div class="s2-stage" id="s2Adjust"><canvas id="s2Canvas"></canvas>
+    <div class="s2-h" data-i="0"></div><div class="s2-h" data-i="1"></div><div class="s2-h" data-i="2"></div><div class="s2-h" data-i="3"></div>
+  </div>
+  <!-- all pages: the look, then save or send -->
+  <div class="s2-review" id="s2Review" hidden>
+    <div class="s2-big"><img id="s2Big" alt="Scanned page"></div>
+    <div class="s2-pages" id="s2Pages"></div>
+  </div>
+  <div class="s2-bar">
+    <div class="s2-looks" id="s2Looks" role="group" aria-label="Look" hidden>
+      <button type="button" data-look="color">Colour</button>
+      <button type="button" data-look="clean">Clean</button>
+      <button type="button" data-look="bw">Black and white</button>
+    </div>
+    <div class="s2-btns" id="s2AdjustBtns">
+      <button class="btn quiet" id="s2Retake" type="button">Retake</button>
+      <button class="btn quiet" id="s2Rotate" type="button" aria-label="Rotate"><i class="ic" data-ic="rotate"></i></button>
+      <button class="btn" id="s2Keep" type="button">Keep page</button>
+    </div>
+    <div class="s2-btns" id="s2ReviewBtns" hidden>
+      <button class="btn quiet" id="s2More" type="button"><i class="ic" data-ic="plus"></i>Page</button>
+      <button class="btn quiet" id="s2Save" type="button">Save</button>
+      <button class="btn" id="s2Send" type="button">Send</button>
+    </div>
+  </div>
 </dialog>
 <!-- Viewer: received photos and videos, inside Drop -->
 <dialog class="viewer" id="viewer" aria-labelledby="vName">

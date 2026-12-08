@@ -465,3 +465,35 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 @keyframes nearspin { to { transform:rotate(360deg); } }
 .near-empty { margin:8px 0 0; color:var(--muted); font-size:14px; }
 .near-note { display:block; margin-top:10px; color:var(--muted); font-size:13px; }
+
+/* ---------------------------------------------------------------- scanner */
+.scanner2 { width:100vw; height:100vh; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:#000; color:#fff; overflow:hidden; }
+.scanner2[open] { display:grid; grid-template-rows:auto 1fr auto; animation:fade .2s ease; }
+.scanner2::backdrop { background:#000; }
+.s2-top { display:flex; align-items:center; gap:12px; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; }
+.s2-stage { position:relative; min-height:0; margin:0 12px; touch-action:none; }
+.s2-stage canvas { position:absolute; inset:0; width:100%; height:100%; }
+.s2-h { position:absolute; width:46px; height:46px; margin:-23px 0 0 -23px; border-radius:50%; border:3px solid #fff; background:rgba(164,114,255,.35);
+  box-shadow:0 2px 10px rgba(0,0,0,.5); touch-action:none; cursor:grab; }
+.s2-review { min-height:0; display:grid; grid-template-rows:1fr auto; gap:12px; padding:0 12px; }
+.s2-big { position:relative; min-height:0; }
+.s2-big img { position:absolute; inset:0; margin:auto; max-width:100%; max-height:100%; object-fit:contain; border-radius:8px; background:#fff; box-shadow:0 10px 30px rgba(0,0,0,.5); }
+.s2-pages { display:flex; gap:10px; overflow-x:auto; padding:4px 2px; scrollbar-width:none; }
+.s2-pages::-webkit-scrollbar { display:none; }
+.s2-pg { position:relative; flex:none; width:58px; height:76px; border:0; padding:0; border-radius:8px; overflow:hidden; background:#fff; cursor:pointer;
+  box-shadow:0 0 0 2px transparent; }
+.s2-pg.on { box-shadow:0 0 0 2.5px var(--accent); }
+.s2-pg img { width:100%; height:100%; object-fit:cover; display:block; }
+.s2-pg i { position:absolute; left:4px; bottom:4px; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:rgba(0,0,0,.65);
+  color:#fff; font:700 11px/18px system-ui, sans-serif; font-style:normal; }
+.s2-pg .s2-del { position:absolute; top:3px; right:3px; width:22px; height:22px; border:0; border-radius:50%; background:rgba(0,0,0,.6); color:#fff;
+  font-size:15px; line-height:22px; padding:0; cursor:pointer; }
+.s2-bar { display:grid; gap:12px; padding:12px 16px calc(env(safe-area-inset-bottom) + 16px); }
+.s2-looks { display:flex; justify-self:center; padding:4px; border-radius:999px; background:rgba(255,255,255,.12); }
+.s2-looks button { border:0; background:none; color:rgba(255,255,255,.7); padding:8px 14px; border-radius:999px; font:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+.s2-looks button.on { background:#fff; color:#111; }
+.s2-btns { display:flex; gap:10px; justify-content:center; }
+.s2-btns .btn { min-width:92px; }
+.s2-btns .btn.quiet { background:rgba(255,255,255,.16); color:#fff; }
+.s2-btns .btn:not(.quiet) { background:#fff; color:#111; }
+.s2-btns .btn .ic { width:18px; height:18px; }
