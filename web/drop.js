@@ -910,13 +910,27 @@ async function saveAll(x, share, auto = false) {
 }
 // Phones (and laptops before the service worker runs): a direct link to the file. Up to 700 MB it is
 // an in-memory copy; bigger files link to the stored file itself.
+// Photos and videos need their real type and a matching extension, or the phone's Gallery may not
+// list them (they'd sit in Downloads as a plain file)
+const MEDIA_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif',
+  avif: 'image/avif', bmp: 'image/bmp', mp4: 'video/mp4', m4v: 'video/x-m4v', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', mkv: 'video/x-matroska' };
+const EXT_OF = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif',
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp' };
+function mediaName(name, type) {
+  const m = /\.([a-z0-9]{2,5})$/i.exec(name || ''), ext = m ? m[1].toLowerCase() : '';
+  const byExt = MEDIA_TYPES[ext];
+  if (byExt) return { name, type: byExt };                       // the extension decides
+  if (EXT_OF[type]) return { name: (name || 'file') + '.' + EXT_OF[type], type }; // no extension: add one
+  return { name, type: type || 'application/octet-stream' };
+}
 async function download(file) {
   let blob = file;
-  const type = file.type || 'application/octet-stream';
+  const fixed = mediaName(file.name, file.type), type = fixed.type;
+  if (fixed.type !== file.type && file.size > 700 * 1048576) blob = file.slice(0, file.size, type);
   if (file.size <= 700 * 1048576) {
     try { blob = new Blob([await file.arrayBuffer()], { type }); } catch (e) { blob = file; }
   }
-  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.rel = 'noopener';
+  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = fixed.name; a.rel = 'noopener';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5 * 60 * 1000);
 }
