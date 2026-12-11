@@ -5,6 +5,13 @@
   "id": "/",
   "start_url": "/",
   "scope": "/",
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  },
+  "handle_links": "preferred",
   "display": "standalone",
   "background_color": "#16181C",
   "theme_color": "#16181C",

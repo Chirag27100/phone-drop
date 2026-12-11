@@ -253,6 +253,7 @@ async function onRelay(payload) {
       onOffer(tf, msg); render();
       return;
     }
+    if (msg.t === 'befriend' && nearOn() && nearby.has(env.f)) { gotNearRequest(env.f, pub, msg.name); return; }
     if (msg.t !== 'hello') return;
     const link = liveLinks().find(l => l.token === msg.token);
     if (link) { // from a shared link: ask before adding (the link may have been forwarded)
@@ -291,6 +292,15 @@ async function onRelay(payload) {
       if (!f.confirmed) { f.confirmed = true; await saveFriends(); }
       await signal(f, { t: 'welcome', name: me.name });
       break;
+    case 'befriend': // a friend request from someone nearby
+      if (f.temp) { if (nearOn() && nearby.has(f.id)) gotNearRequest(f.id, f.pub, msg.name); break; }
+      if (!f.confirmed && !(f.hello && f.hello.near)) break;
+      if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); leavePushAddress(); } // we both asked
+      await signal(f, { t: 'welcome', name: me.name }); // or they lost us: we're friends already
+      break;
+    case 'befriendNo':
+      if (!f.confirmed && f.hello && f.hello.near) { delete friends[f.id]; await saveFriends(); toast(`${f.name} didn't add you as a friend.`); }
+      break;
     case 'welcome':
       if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); leavePushAddress(); }
       break;
@@ -313,7 +323,7 @@ function announce() {
   for (const f of Object.values(friends)) {
     if (f.temp) continue;
     if (!f.confirmed && f.hello) { // we used their code or link: ask again until they accept
-      if (f.hello.until > Date.now()) signal(f, { t: 'hello', token: f.hello.token, name: me.name }, true);
+      if (f.hello.until > Date.now()) signal(f, f.hello.near ? { t: 'befriend', name: me.name } : { t: 'hello', token: f.hello.token, name: me.name }, true);
       continue;
     }
     signal(f, { t: 'here', name: me.name });
@@ -329,8 +339,10 @@ const requests = new Map(); // id -> { id, name, pub, token }: people who used a
 const LINK_LIFE = 24 * 60 * 60 * 1000;
 const liveLinks = () => links.filter(l => !l.used && l.until > Date.now());
 const saveLinks = () => idb.set('links', links.filter(l => l.until > Date.now()));
-const inviteUrl = (token = invite.token, until) => `${location.origin}/#add=` +
-  b64u(enc.encode(JSON.stringify({ i: me.id, p: me.pub, n: me.name, t: token, ...(until ? { e: until } : {}), ...(invite && invite.mine && !until ? { m: 1 } : {}) })));
+// Short on purpose (#a=key.token.expiry.mine.name): a shorter link makes a QR code with fewer,
+// bigger dots, which cameras read much more easily. The device id is worked out from the key.
+const inviteUrl = (token = invite.token, until) => `${location.origin}/#a=` +
+  [me.pub, token, until ? until.toString(36) : '', invite && invite.mine && !until ? '1' : '', encodeURIComponent(me.name)].join('.');
 async function newLink() {
   const l = { token: rand(12), until: Date.now() + LINK_LIFE, used: false };
   links.push(l);
@@ -341,10 +353,15 @@ async function answerRequest(r, yes) {
   requests.delete(r.id);
   const l = links.find(x => x.token === r.token);
   if (l) l.used = true; // a link adds one friend at most
-  for (const [id, o] of requests) if (o.token === r.token) requests.delete(id);
+  if (r.token) for (const [id, o] of requests) if (o.token === r.token) requests.delete(id);
   await saveLinks();
+  if (r.near && !yes) { // tell them, so they stop asking; and don't ask us again this time
+    nearIgnored.add(r.id);
+    signal({ id: r.id, pub: r.pub }, { t: 'befriendNo', name: me.name }, true).catch(() => {});
+  }
   if (yes) {
     const f = friends[r.id] = { id: r.id, name: r.name, pub: r.pub, confirmed: true, added: Date.now() };
+    keyCache.delete(r.id);
     await saveFriends();
     await signal(f, { t: 'welcome', name: me.name });
     seen.set(f.id, Date.now());
@@ -354,8 +371,52 @@ async function answerRequest(r, yes) {
   render();
 }
 
+// Friend requests to people nearby (same Wi-Fi): they see a request with the safety code and say yes or no
+const nearIgnored = new Set();
+async function gotNearRequest(id, pub, name) {
+  if (requests.has(id) || nearIgnored.has(id)) return;
+  const n = nearby.get(id);
+  const r = { id, name: cleanName(name) || (n && n.name) || 'Someone nearby', pub, near: true };
+  r.code = await safetyCode(r);
+  requests.set(id, r); buzz(); render();
+  toast(`${r.name} (nearby) wants to be your friend.`);
+}
+async function askNearby(n) {
+  const cur = friends[n.id];
+  if (cur && cur.confirmed && !cur.temp) { toast(`${nameOf(cur)} is already a friend.`); return; }
+  if (requests.has(n.id)) { answerRequest(requests.get(n.id), true); return; } // they asked us first: that's a yes
+  const f = friends[n.id] = { id: n.id, name: n.name, pub: n.pub, confirmed: false, added: Date.now(),
+    hello: { token: 'near', until: Date.now() + 10 * 60 * 1000, near: true } };
+  keyCache.delete(n.id);
+  await saveFriends(); render(); renderAddNear();
+  const ok = await signal(f, { t: 'befriend', name: me.name }, true);
+  const code = await safetyCode(f);
+  toast(ok ? `Request sent to ${f.name}. Their screen shows the safety code ${code}.` : "You're offline. The request goes out when you're back online.");
+}
+function renderAddNear() {
+  const box = $('addNearList'); if (!box) return;
+  const list = nearOn() ? nearList() : [];
+  $('addNear').hidden = !list.length;
+  box.textContent = '';
+  for (const n of list) {
+    const row = el('div', 'lrow near-add');
+    const a = el('span', 'avatar near'); a.textContent = n.name.trim().charAt(0).toUpperCase() || '?';
+    const who = el('div', 'who'); who.append(el('b', '', n.name), el('small', '', 'Nearby, on your Wi-Fi'));
+    const pend = friends[n.id] && !friends[n.id].confirmed;
+    const b = el('button', 'btn small', pend ? 'Requested' : 'Add'); b.type = 'button'; b.disabled = !!pend;
+    b.addEventListener('click', () => { tap(); askNearby(n); });
+    row.append(a, who, b); box.append(row);
+  }
+}
+
 function parseInvite(text) {
-  const m = /#add=([A-Za-z0-9_-]+)/.exec(String(text || ''));
+  const a = /#a=([A-Za-z0-9_-]{40,}\.[A-Za-z0-9_-]+\.[0-9a-z]*\.1?\.[^\s#]*)/.exec(String(text || ''));
+  if (a) {
+    const [p, t, e, mine, ...rest] = a[1].split('.');
+    let n = ''; try { n = decodeURIComponent(rest.join('.')); } catch (err) {}
+    return { p, t, n, ...(e ? { e: parseInt(e, 36) } : {}), ...(mine ? { m: 1 } : {}) };
+  }
+  const m = /#add=([A-Za-z0-9_-]+)/.exec(String(text || '')); // older, longer links still work
   if (!m) return null;
   try {
     const o = JSON.parse(dec.decode(unb64u(m[1])));
@@ -365,6 +426,7 @@ function parseInvite(text) {
 }
 
 async function useInvite(o) {
+  if (!o.i) o.i = await idOf(o.p);
   if (o.i === me.id) { toast("That's this phone's own code."); return; }
   if ((await idOf(o.p)) !== o.i) { toast("That code isn't valid."); return; }
   if (friends[o.i] && friends[o.i].confirmed) { toast(`${friends[o.i].name} is already a friend.`); return; }
@@ -1082,7 +1144,7 @@ function render() {
     for (const r of requests.values()) {
       const li = el('li', 'friend request');
       const info = el('div', 'who');
-      info.append(el('b', '', r.name), el('small', '', 'Wants to be your friend (used your shared link)'));
+      info.append(el('b', '', r.name), el('small', '', r.near ? `Nearby, wants to be your friend. Safety code ${r.code || ''}: check it matches their screen.` : 'Wants to be your friend (used your shared link)'));
       const yes = el('button', 'btn', 'Add'), no = el('button', 'btn quiet', 'Ignore');
       yes.addEventListener('click', () => answerRequest(r, true));
       no.addEventListener('click', () => answerRequest(r, false));
@@ -1101,6 +1163,7 @@ function render() {
     dot.addEventListener('click', () => openFriend(f));
     const until = f.hello && new Date(f.hello.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     const pending = !f.hello ? 'Waiting for them to confirm…'
+      : f.hello.near ? (f.hello.until < Date.now() ? 'No answer. Remove and ask again when you\u2019re both nearby.' : 'Asked nearby. Waiting for them to accept…')
       : f.hello.until < Date.now() ? 'The link expired. Ask them for a new one.'
       : f.hello.link ? `Waiting for them to accept (until ${until})` : 'Waiting for them to confirm…';
     const on = f.confirmed && online(f.id);
@@ -1282,6 +1345,7 @@ function openAdd() {
     $('myQr').innerHTML = qrSvg(inviteUrl());
   } catch (e) { $('myQr').textContent = 'QR code unavailable.'; }
   $('myCodeName').textContent = me.name;
+  renderAddNear();
   if (addSheet.showModal) addSheet.showModal(); else addSheet.setAttribute('open', '');
 }
 function closeAdd() { invite = null; if (addSheet.open) addSheet.close(); }
@@ -1309,36 +1373,51 @@ async function openScanner() {
   const msg = $('scanMsg');
   msg.textContent = "Point at your friend's Drop code";
   $('scanner').hidden = false;
-  try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
-  catch (e) { msg.textContent = 'Camera access is off. Allow the camera for this site, or ask your friend to send their link.'; return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg.textContent = 'This browser has no camera access here. Ask your friend to send their link instead.'; return; }
+  try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); }
+  catch (e) {
+    try { camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); } // e.g. a laptop with only a front camera
+    catch (e2) { msg.textContent = 'Camera access is off. Allow the camera for this site, or ask your friend to send their link.'; return; }
+  }
+  if ($('scanner').hidden) { stopScanner(); return; } // closed while the camera was starting
   const cam = $('cam'); cam.srcObject = camStream; try { await cam.play(); } catch (e) {}
+  // The phone's own QR reader where there is one (fast), and jsQR as well: some phones have a
+  // BarcodeDetector that never finds anything, and jsQR also reads light-on-dark codes.
   let detector = null;
-  if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) {} }
-  if (!detector) { try { await loadScript('/vendor/jsQR-1.4.0.js'); } catch (e) { msg.textContent = "Couldn't load the scanner."; return; } }
+  try {
+    if ('BarcodeDetector' in window && (!BarcodeDetector.getSupportedFormats || (await BarcodeDetector.getSupportedFormats()).includes('qr_code')))
+      detector = new BarcodeDetector({ formats: ['qr_code'] });
+  } catch (e) { detector = null; }
+  let jsqr = false;
+  try { await loadScript('/vendor/jsQR-1.4.0.js'); jsqr = !!window.jsQR; } catch (e) {}
+  if (!detector && !jsqr) { msg.textContent = "Couldn't load the scanner. Check your connection, or ask your friend to send their link."; return; }
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
   scanning = true;
+  let n = 0;
   const tick = async () => {
     if (!scanning) return;
     let text = null;
     if (cam.readyState >= 2 && cam.videoWidth) {
-      try {
-        if (detector) { const c = await detector.detect(cam); text = c[0] && c[0].rawValue; }
-        else {
-          const s = Math.min(1, 720 / Math.max(cam.videoWidth, cam.videoHeight));
+      n++;
+      if (detector) { try { const c = await detector.detect(cam); text = c[0] && c[0].rawValue; } catch (e) {} }
+      if (!text && jsqr && (!detector || n % 2 === 0)) {
+        try {
+          const s = Math.min(1, 800 / Math.max(cam.videoWidth, cam.videoHeight));
           canvas.width = Math.round(cam.videoWidth * s); canvas.height = Math.round(cam.videoHeight * s);
           ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
           text = code && code.data;
-        }
-      } catch (e) {}
+        } catch (e) {}
+      }
     }
-    if (text) {
-      const o = parseInvite(text);
+    if (text && scanning) {
+      const o = parseInvite(text), g = !o && parseGet(text);
       if (o) { stopScanner(); closeAdd(); useInvite(o); return; }
-      msg.textContent = "That isn't a Drop code.";
+      if (g) { stopScanner(); closeAdd(); useGet(g); return; } // a one-time link for files: get them
+      msg.textContent = /^https?:\/\//.test(text) && text.startsWith(location.origin) ? "That's the link to Drop itself, not a friend's code." : "That isn't a Drop code.";
     }
-    setTimeout(tick, 120);
+    setTimeout(tick, 100);
   };
   tick();
 }
@@ -1758,15 +1837,16 @@ const svgOf = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''
 function icon(name, cls = '') { const i = el('i', 'ic ' + cls); i.innerHTML = svgOf(name); return i; }
 document.querySelectorAll('[data-ic]').forEach(i => { i.innerHTML = svgOf(i.dataset.ic); });
 // QR code drawn our way: round dots, rounded corner markers, Drop's mark in the middle
-// (error correction M keeps it readable with the middle covered; round dots stay readable at this density)
+// (error correction Q, so it stays readable with the middle covered; always dark dots on white,
+// because many phone cameras can't read a light-on-dark code)
 // Drop's mark: a white drop with a down arrow (drawn on the purple square in the middle of every QR code)
 const DROP_MARK = '<path fill="#fff" d="M12 2.6c-.35 0-.68.18-.88.47C8.2 7.2 5.6 10.8 5.6 14.4a6.4 6.4 0 0 0 12.8 0c0-3.6-2.6-7.2-5.52-11.33A1.07 1.07 0 0 0 12 2.6z"/>'
   + '<path class="qr-logo-arrow" fill="none" stroke="#7A3CFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M12 10.6v6.2M9.4 14.3 12 16.9l2.6-2.6"/>';
 function qrSvg(text) {
-  const qr = qrcode(0, 'M'); qr.addData(text); qr.make();
+  const qr = qrcode(0, 'Q'); qr.addData(text); qr.make();
   const n = qr.getModuleCount(), q = 1, size = n + 2 * q;
   const finder = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
-  const L = Math.round(n * 0.2) | 1, lo = (n - L) / 2;               // the cleared middle
+  const L = Math.round(n * 0.18) | 1, lo = (n - L) / 2;               // the cleared middle
   const mid = (r, c) => r >= lo - 0.5 && r < lo + L - 0.5 && c >= lo - 0.5 && c < lo + L - 0.5;
   let dots = '';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
@@ -2238,6 +2318,7 @@ function renderNearby() {
   const sig = JSON.stringify(list.map(n => [n.id, n.name]));
   card.hidden = !nearOn();
   $('nearEmpty').hidden = !!list.length;
+  if (addSheet.open) renderAddNear();
   if (sig === nearSig) return;
   nearSig = sig;
   const box = $('nearList'); box.textContent = '';
@@ -3236,20 +3317,27 @@ async function start() {
   render();
   refreshPush().then(() => { announce(); leavePushAddress(); });
   collectMailbox();
-  const inv = parseInvite(location.hash);
-  if (inv) { history.replaceState(null, '', location.pathname); useInvite(inv); }
-  const get = parseGet(location.hash);
-  if (get) { history.replaceState(null, '', location.pathname); useGet(get); }
+  openLink(location.hash);
   restoreQueue().catch(() => {});
   takeShared().catch(() => {});
 }
-window.addEventListener('hashchange', () => {
+// A Drop code or link opened from outside (the phone's camera, a chat): add the friend or get the files.
+// Each link is acted on once, however it arrives (page load, hash change, or the installed app).
+const linksOpened = new Set();
+function openLink(text) {
   if (!me) return;
-  const inv = parseInvite(location.hash), get = parseGet(location.hash);
-  if (inv || get) history.replaceState(null, '', location.pathname);
-  if (inv) useInvite(inv);
-  if (get) useGet(get);
-});
+  const inv = parseInvite(text), get = !inv && parseGet(text);
+  if (!inv && !get) return;
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  const key = inv ? 'a' + inv.p + inv.t : 'g' + get.p + get.t;
+  if (linksOpened.has(key)) return;
+  linksOpened.add(key);
+  if (inv) useInvite(inv); else useGet(get);
+}
+window.addEventListener('hashchange', () => openLink(location.hash));
+// Installed Drop on Android/desktop: a scanned link opens in the Drop window that is already open
+// (manifest launch_handler: focus-existing), so the link arrives here instead of as a new page
+if ('launchQueue' in window) window.launchQueue.setConsumer(p => { if (p && p.targetURL) { const go = () => (me ? openLink(p.targetURL) : setTimeout(go, 500)); go(); } });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();
 window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null), newLink, requests, setPush: p => { myPush = validPush(p); renderPush(); leavePushAddress(true); }, collectMailbox,

@@ -296,7 +296,7 @@ div.lrow { cursor:default; }
 .sheet-actions .btn { height:54px; }
 .sheet .list.plain .lrow { padding:12px 0; }
 /* Your code: dots on a card, like a contact card */
-.qr { width:min(290px, 100%); margin:8px auto 14px; padding:22px; border-radius:30px; background:var(--card); color:var(--ink);
+.qr { width:min(290px, 100%); margin:8px auto 14px; padding:22px; border-radius:30px; background:#fff; color:#111114;
   box-shadow:inset 0 0 0 1px var(--line); }
 .qr svg { display:block; width:100%; height:auto; }
 .qr .qr-logo { fill:var(--accent); } .qr .qr-logo-arrow { stroke:var(--accent); }
@@ -464,6 +464,9 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .near-refresh.spin .ic { animation:nearspin .8s linear infinite; }
 @keyframes nearspin { to { transform:rotate(360deg); } }
 .near-empty { margin:8px 0 0; color:var(--muted); font-size:14px; }
+.near-add { gap:12px; } .near-add .who { flex:1; min-width:0; display:grid; gap:2px; }
+.near-add .who b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .near-add .who small { color:var(--muted); font-size:13px; }
+.near-add .btn { height:36px; padding:0 16px; font-size:14px; }
 .near-note { display:block; margin-top:10px; color:var(--muted); font-size:13px; }
 
 /* ---------------------------------------------------------------- scanner */
