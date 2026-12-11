@@ -238,6 +238,9 @@ async function onRelay(payload) {
   seenMids.set(msg.mid, Date.now());
   if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
 
+  // Someone we only know for now (they were nearby, or used a one-time link) scanned our code: treat
+  // them like anyone new, so they're saved as a friend (or as our device) instead of staying temporary
+  if (f && f.temp && msg.t === 'hello') f = null;
   if (!f) { // a stranger: a valid hello for the code on screen or a link we shared, a one-time link, or someone nearby
     if (msg.t === 'get') { // they opened our one-time link
       const s = shares.get(msg.token);
@@ -288,7 +291,10 @@ async function onRelay(payload) {
     case 'ask': gotAsk(f, msg, false); break;
     case 'askx': case 'askno': askClosed(f, msg); break;
     case 'hello': // a friend we already have scanned our code again (they may have lost us)
-      if (invite && msg.token === invite.token) closeAdd();
+      if (invite && msg.token === invite.token) {
+        if (invite.mine && msg.mine && !f.mine) { f.mine = true; await saveFriends(); toast(`${nameOf(f)} is linked as one of your devices.`); }
+        closeAdd();
+      }
       if (!f.confirmed) { f.confirmed = true; await saveFriends(); }
       await signal(f, { t: 'welcome', name: me.name });
       break;
@@ -429,7 +435,16 @@ async function useInvite(o) {
   if (!o.i) o.i = await idOf(o.p);
   if (o.i === me.id) { toast("That's this phone's own code."); return; }
   if ((await idOf(o.p)) !== o.i) { toast("That code isn't valid."); return; }
-  if (friends[o.i] && friends[o.i].confirmed) { toast(`${friends[o.i].name} is already a friend.`); return; }
+  const had = friends[o.i];
+  if (had && had.confirmed && !had.temp) {
+    // Already saved here. Say hello anyway: if their side lost us (or only kept us for now), the
+    // code on their screen adds us back. A "link my device" code also marks each other as ours.
+    if (o.m && !had.mine) { had.mine = true; await saveFriends(); render(); }
+    for (let i = 0; i < 20 && !relayUp; i++) await sleep(250);
+    await signal(had, { t: 'hello', token: o.t, name: me.name, ...(o.m ? { mine: 1 } : {}) }, true);
+    toast(o.m ? `${nameOf(had)} is linked as one of your devices.` : `${nameOf(had)} is already a friend.`);
+    return;
+  }
   const isLink = typeof o.e === 'number';
   if (isLink && o.e < Date.now()) { toast('That link has expired. Ask for a new one.'); return; }
   // Keep asking until they accept: a live code is good for 10 minutes, a shared link until it expires
