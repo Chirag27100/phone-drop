@@ -31,7 +31,11 @@ async function iceServers() {
   return list;
 }
 const CHUNK = 60 * 1024;            // + 16 bytes of AES-GCM tag stays under Safari's 64 KB message limit
-const HIGH_WATER = 4 * 1024 * 1024; // pause sending when this much is queued
+const HIGH_WATER = 8 * 1024 * 1024; // pause sending when this much is queued (browsers refuse past ~16 MB)
+const LOW_WATER = 2 * 1024 * 1024;  // ...and carry on the moment it drains to this (an event, not a timer)
+const PER_BLOCK = 64;               // pieces read from disk at once (about 4 MB), the next block read ahead
+const GROUP = 16;                   // pieces hashed and encrypted at the same time (WebCrypto runs them in parallel)
+const WRITE_BATCH = 1024 * 1024;    // the receiver writes to storage in about 1 MB steps, not per piece
 const MAX_AGE = 5 * 60 * 1000;      // signalling messages older than this are ignored (replays)
 const TOPIC = id => `pr-drop/v1/${id}`;
 
@@ -784,7 +788,7 @@ async function sendOffer(x) {
   watchPc(x, pc);
   const ch = x.ch = pc.createDataChannel('drop', { ordered: true });
   ch.binaryType = 'arraybuffer';
-  ch.bufferedAmountLowThreshold = HIGH_WATER / 4;
+  ch.bufferedAmountLowThreshold = LOW_WATER;
   ch.onopen = () => { if (x.ch === ch) pump(x, ch).catch(err => lost(x, 'Sending stopped: ' + err.message)); };
   ch.onclose = () => { if (x.ch === ch && x.state !== 'done') lost(x); };
   ch.onmessage = e => { if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'ok') { setState(x, 'done', 'Delivered and checked.'); setTimeout(() => closePc(x), 1500); } if (m.t === 'bad') { setState(x, 'failed', m.why || 'The other phone rejected a piece.'); closePc(x); } } };
@@ -830,10 +834,17 @@ async function onAnswer(f, m) {
   try { await x.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }); } catch (e) { return; }
   setState(x, 'connecting', 'Connecting directly…');
 }
-async function drained(ch) {
-  if (ch.bufferedAmount <= HIGH_WATER) return;
-  await new Promise(res => { const t = setInterval(() => { if (ch.readyState !== 'open' || ch.bufferedAmount <= ch.bufferedAmountLowThreshold) { clearInterval(t); res(); } }, 50); });
+// Wait while the send queue is full. The browser fires bufferedamountlow the moment it drains, so the
+// link never sits idle waiting for a timer (the slow timer is only a backstop).
+function drained(ch) {
+  if (ch.bufferedAmount <= HIGH_WATER) return null;
+  return new Promise(res => {
+    const done = () => { clearInterval(t); ch.removeEventListener('bufferedamountlow', done); ch.removeEventListener('close', done); res(); };
+    const t = setInterval(() => { if (ch.readyState !== 'open' || ch.bufferedAmount <= LOW_WATER) done(); }, 250);
+    ch.addEventListener('bufferedamountlow', done); ch.addEventListener('close', done);
+  });
 }
+const quiet = pr => { pr.catch(() => {}); return pr; }; // a promise we may abandon (the link dropped)
 async function pump(x, ch) {
   const f = friends[x.fid];
   const key = await fileKey(f.id, f.pub, x.xid);
@@ -846,18 +857,45 @@ async function pump(x, ch) {
     const start = fi === fi0 ? ci0 : 0;
     let state = await chainAt(x, fi, start);
     ch.send(JSON.stringify({ t: 'file', fi, n, from: start }));
-    for (let ci = start; ci < n; ci++) {
-      if (ch.readyState !== 'open' || x.ch !== ch) return;
-      const plain = await file.slice(ci * CHUNK, Math.min(file.size, (ci + 1) * CHUNK)).arrayBuffer();
-      remember(x.chain[fi], ci, state);
-      state = await chainStep(state, plain);
-      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: aad(x.xid, fi, ci, n) }, key, plain);
-      await drained(ch);
-      if (ch.readyState !== 'open' || x.ch !== ch) return;
-      ch.send(ct);
-      x.done += plain.byteLength;
-      const now = performance.now();
-      if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
+    // Read the file in big blocks (one read per ~4 MB, the next one already on its way), and hash and
+    // encrypt a group of pieces at once, while the previous group is going out. Each piece is still
+    // its own AES-GCM message with its own nonce, sent in order, and the SHA-256 chain is unchanged.
+    const blocks = new Map(); // first piece of the block -> its bytes
+    const block = bs => {
+      if (!blocks.has(bs)) blocks.set(bs, quiet(file.slice(bs * CHUNK, Math.min(file.size, (bs + PER_BLOCK) * CHUNK)).arrayBuffer()));
+      return blocks.get(bs);
+    };
+    const prep = async g => {
+      const bs = start + Math.floor((g - start) / PER_BLOCK) * PER_BLOCK;
+      for (const k of blocks.keys()) if (k < bs) blocks.delete(k);
+      const buf = await block(bs);
+      if (bs + PER_BLOCK < n) block(bs + PER_BLOCK); // read ahead
+      const out = [];
+      for (let ci = g; ci < Math.min(n, g + GROUP); ci++) {
+        const plain = new Uint8Array(buf, (ci - bs) * CHUNK, Math.min(file.size, (ci + 1) * CHUNK) - ci * CHUNK); // a view: no copy
+        out.push({ ci, len: plain.byteLength,
+          d: quiet(crypto.subtle.digest('SHA-256', plain)),
+          ct: quiet(crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: aad(x.xid, fi, ci, n) }, key, plain)) });
+      }
+      return out;
+    };
+    let next = quiet(prep(start));
+    for (let g = start; g < n; g += GROUP) {
+      const group = await next;
+      next = g + GROUP < n ? quiet(prep(g + GROUP)) : null;
+      for (const pc of group) {
+        if (ch.readyState !== 'open' || x.ch !== ch) return;
+        remember(x.chain[fi], pc.ci, state);
+        state = await chainFold(state, await pc.d);
+        const ct = await pc.ct;
+        const wait = drained(ch);
+        if (wait) await wait;
+        if (ch.readyState !== 'open' || x.ch !== ch) return;
+        ch.send(ct);
+        x.done += pc.len;
+        const now = performance.now();
+        if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
+      }
     }
     ch.send(JSON.stringify({ t: 'end', fi, root: b64u(state) }));
   }
@@ -867,9 +905,9 @@ async function pump(x, ch) {
 // Each file's check is a running SHA-256 chain: state = SHA-256(state + SHA-256(piece)), starting
 // from 32 zero bytes. It uses the same tiny memory for a 10 KB photo and a 100 GB video.
 const CHAIN0 = new Uint8Array(32);
-async function chainStep(state, plain) {
-  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', plain));
-  const both = new Uint8Array(64); both.set(state); both.set(d, 32);
+async function chainStep(state, plain) { return chainFold(state, await crypto.subtle.digest('SHA-256', plain)); }
+async function chainFold(state, digest) { // the second half of a step, once SHA-256(piece) is known
+  const both = new Uint8Array(64); both.set(state); both.set(new Uint8Array(digest), 32);
   return new Uint8Array(await crypto.subtle.digest('SHA-256', both));
 }
 // The sender remembers the chain before each recent piece, so it can pick up where a dropped
@@ -1002,11 +1040,35 @@ async function accept(x, sdp) {
     const ch = x.ch = e.channel;
     ch.binaryType = 'arraybuffer';
     let q = Promise.resolve(), cur = null; // pieces are handled strictly in order
+    // Each piece starts decrypting the moment it arrives (in parallel); the in-order queue then
+    // only checks, hashes and collects. Pieces are written to storage about 1 MB at a time, and the
+    // progress (g.ci, g.state) moves only once they're on disk, so a resume never skips any.
+    let seq = null, pend = null; // seq: what the next arriving piece is, decided on arrival
+    const flush = async () => {
+      if (!pend || !pend.parts.length) return;
+      const { fi, ci0, ci, state, parts, bytes } = pend;
+      const buf = new Uint8Array(bytes); let o = 0;
+      for (const p of parts) { buf.set(new Uint8Array(p), o); o += p.byteLength; }
+      pend = { fi, ci0: ci, ci, state, parts: [], bytes: 0 };
+      await store.write(x.xid + '-' + fi, ci0 * CHUNK, buf.buffer);
+      if (x.ch !== ch) return; // the link was replaced meanwhile: the new one starts from what we had
+      const g = x.got[fi]; g.ci = ci; g.state = state;
+      x.done += bytes;
+      checkpoint(x);
+    };
     const fail = why => { try { ch.send(JSON.stringify({ t: 'bad', why })); } catch (err) {} setState(x, 'failed', why); closePc(x); };
     ch.onopen = () => setState(x, 'receiving');
     ch.onclose = () => { if (x.ch === ch && x.state !== 'done') lost(x, 'Connection lost. It continues when the sender reconnects.'); };
     let tick = { t: performance.now(), b: x.done };
-    ch.onmessage = e => { q = q.then(async () => {
+    ch.onmessage = e => {
+      let pre = null; // this piece, already decrypting
+      if (typeof e.data === 'string') {
+        try { const m = JSON.parse(e.data); if (m.t === 'file') seq = { fi: m.fi, ci: m.from, n: m.n }; } catch (err) {}
+      } else if (seq) {
+        const ci = seq.ci++;
+        pre = { fi: seq.fi, ci, out: quiet(crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(seq.fi, ci), additionalData: aad(x.xid, seq.fi, ci, seq.n) }, key, e.data)) };
+      }
+      q = q.then(async () => {
       if (x.ch !== ch || x.state === 'failed') return;
       if (typeof e.data === 'string') {
         const m = JSON.parse(e.data);
@@ -1017,9 +1079,11 @@ async function accept(x, sdp) {
           if (g.ok) return; // already complete (re-announced after a resume)
           x.fi = m.fi;
           await store.open(x.xid + '-' + m.fi, g.ci > 0);
+          pend = { fi: m.fi, ci0: g.ci, ci: g.ci, state: g.state, parts: [], bytes: 0 };
         } else if (m.t === 'end') {
           const g = x.got[m.fi];
           if (!g || g.ok) return;
+          await flush();
           await store.close(x.xid + '-' + m.fi);
           g.ok = g.ci === cur.n && b64u(g.state) === m.root;
           if (!g.ok) return fail(`${x.meta[m.fi].name} failed its SHA-256 check. If the other phone hasn't reopened Drop since an update, both should reopen it.`);
@@ -1039,20 +1103,14 @@ async function accept(x, sdp) {
         }
         return;
       }
-      if (!cur) return fail('A piece arrived without its file.');
-      const g = x.got[cur.fi];
+      if (!cur || !pend || pend.fi !== cur.fi) return fail('A piece arrived without its file.');
+      if (!pre || pre.fi !== cur.fi || pre.ci !== pend.ci) return fail('Pieces arrived out of order.');
       let plain;
-      try {
-        plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(cur.fi, g.ci), additionalData: aad(x.xid, cur.fi, g.ci, cur.n) }, key, e.data);
-      } catch (err) { return fail('A piece failed its security check, so the transfer stopped.'); }
-      // Hash and count before handing the piece to the storage worker (that moves its memory away)
-      const len = plain.byteLength;
-      const next = await chainStep(g.state, plain);
-      await store.write(x.xid + '-' + cur.fi, g.ci * CHUNK, plain);
-      g.state = next;
-      g.ci++;
-      x.done += len;
-      checkpoint(x);
+      try { plain = await pre.out; }
+      catch (err) { return fail('A piece failed its security check, so the transfer stopped.'); }
+      pend.state = await chainStep(pend.state, plain);
+      pend.parts.push(plain); pend.bytes += plain.byteLength; pend.ci++;
+      if (pend.bytes >= WRITE_BATCH) await flush();
       const now = performance.now();
       if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; render(); }
     }).catch(err => fail(/quota|space/i.test(`${err.name} ${err.message}`)
