@@ -36,11 +36,29 @@
     <span class="art art-send" aria-hidden="true"></span>
     <p class="big">Send photos and files to friends</p>
     <p class="muted">Full quality, phone to phone, end-to-end encrypted. Works between iPhone, Android and laptops.</p>
-    <form class="field" id="setupForm" autocomplete="off">
-      <input id="setupName" maxlength="40" placeholder="Name this device" aria-label="Name this device">
-      <button class="btn" type="submit">Continue</button>
-    </form>
-    <p class="hint">Your friends see this name.</p>
+    <div id="setupNew">
+      <form class="field" id="setupForm" autocomplete="off">
+        <input id="setupName" maxlength="40" placeholder="Name this device" aria-label="Name this device">
+        <button class="btn" type="submit">Continue</button>
+      </form>
+      <p class="hint">Your friends see this name.<span id="setupPasskeyHint"> Next, your phone offers to save a passkey for Drop: that's your backup. No passwords, nothing to write down.</span></p>
+      <button class="btn quiet" id="setupHave" type="button">I already use Drop</button>
+      <p class="hint" id="setupMsg" hidden></p>
+      <button class="textbtn" id="setupTyped" type="button">Use a written key</button>
+    </div>
+    <div id="setupRestore" hidden>
+      <form class="field" id="restoreForm" autocomplete="off">
+        <input id="restoreKey" placeholder="ABCD-EFGH-…" aria-label="Your device key" autocapitalize="characters" autocorrect="off" spellcheck="false">
+        <button class="btn" type="submit">Restore</button>
+      </form>
+      <p class="hint" id="restoreMsg" hidden></p>
+      <p class="hint">Type the 32-letter written key you saved. You get the same you back: name, friends and groups.</p>
+      <button class="textbtn" id="setupBack" type="button">Back</button>
+    </div>
+    <div id="setupInApp" hidden>
+      <p class="hint"><b>Open Drop in Safari or Chrome.</b> You're in another app's built-in browser, which forgets Drop (and your friends) when it closes. Tap <b>⋯</b> and choose <b>Open in browser</b>, or copy the link and paste it there.</p>
+      <button class="btn" id="inAppCopy" type="button">Copy the link</button>
+    </div>
   </section>
 
   <section id="main" hidden>
@@ -320,6 +338,7 @@
       <button class="lrow" data-page="setApp" type="button"><i class="ic" data-ic="sliders"></i><span class="row-text"><b>App settings</b><small id="appSub">Theme, app lock</small></span></button>
       <button class="lrow" data-page="setNotify" type="button"><i class="ic" data-ic="bell"></i><span class="row-text"><b>Notifications</b><small id="notifySub"></small></span></button>
       <button class="lrow" data-page="setFiles" type="button"><i class="ic" data-ic="down"></i><span class="row-text"><b>Received files</b><small id="filesSub">Saving and clearing</small></span></button>
+      <button class="lrow" data-page="setKey" type="button"><i class="ic" data-ic="lock"></i><span class="row-text"><b>Backup</b><small id="keySub"></small></span></button>
       <button class="lrow" data-page="setStorage" type="button"><i class="ic" data-ic="box"></i><span class="row-text"><b>Storage</b><small id="storageSub"></small></span></button>
       <button class="lrow" data-page="setHow" type="button"><i class="ic" data-ic="book"></i><span class="row-text"><b>How Drop works</b><small>Sending, hotspot, folders, privacy</small></span></button>
     </div>
@@ -397,6 +416,17 @@
         </select>
       </label>
     </div>
+  </div>
+
+  <div class="spage" id="setKey" data-title="Backup" hidden>
+    <p class="hint" id="keyStatus"></p>
+    <div class="sheet-actions">
+      <button class="btn" id="keyNew" type="button">Turn on backup</button>
+      <button class="textbtn" id="keyWritten" type="button">No passkeys? Use a written key instead</button>
+      <button class="btn quiet" id="keyLeave" type="button">Remove Drop from this browser</button>
+      <button class="btn quiet danger" id="keyDelete" type="button">Delete my Drop user</button>
+    </div>
+    <p class="hint">One Drop user, everywhere: the backup is encrypted on this device, and only your passkey can open it. <b>Remove Drop from this browser</b> keeps the backup, so you can move to another browser. <b>Delete my Drop user</b> removes it everywhere.</p>
   </div>
 
   <div class="spage" id="setStorage" data-title="Storage" hidden>
@@ -525,6 +555,20 @@
   <div class="sheet-actions">
     <button class="btn" id="friendSave" type="button">Save</button>
     <button class="btn quiet danger" id="friendRemove" type="button">Remove friend</button>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="keySheet" aria-labelledby="keyLead">
+  <div class="sheet-head">
+    <h2 id="keyLead">Save your device key</h2>
+  </div>
+  <p class="devkey" id="keyText"></p>
+  <p class="hint">This key is your Drop. If this browser ever forgets Drop, open Drop anywhere, tap <b>Use a written key</b> and type it: you're back, friends and all. Drop shows it only now. Keep it private: whoever has it can be you.</p>
+  <div class="sheet-actions">
+    <button class="btn quiet" id="keyCopy" type="button">Copy</button>
+    <button class="btn quiet" id="keySave" type="button">Save as a file</button>
+    <label class="keyok"><input type="checkbox" id="keyOk"> I've saved this key somewhere safe</label>
+    <button class="btn" id="keyDone" type="button" disabled>Done</button>
   </div>
 </dialog>
 

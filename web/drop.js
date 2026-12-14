@@ -100,7 +100,7 @@ const idb = (() => {
     const t = d.transaction('kv', mode), s = t.objectStore('kv'), r = fn(s);
     t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error);
   }); };
-  return { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)) };
+  return { get: k => tx('readonly', s => s.get(k)), set: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)), clear: () => tx('readwrite', s => s.clear()) };
 })();
 
 // ---------------------------------------------------------------- identity and friends
@@ -116,18 +116,225 @@ const keyCache = new Map();
 
 async function loadMe() {
   me = await idb.get('me');
+  vault = (await idb.get('vault')) || null;
   friends = (await idb.get('friends')) || {};
   links = ((await idb.get('links')) || []).filter(l => !l.used && l.until > Date.now());
 }
-async function makeMe(name) {
-  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+// A new user: a key pair, and its backup under the device key `raw` (kept in the passkey `pk`)
+async function makeMe(name, raw, pk) {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  await setIdentity(jwk, name);
+  await newVault(jwk, raw, pk);
+}
+// Use this key pair as "me". The private key is kept non-extractable from here on: only the
+// encrypted copy in the vault (which needs the device key) can bring it back.
+async function setIdentity(jwk, name) {
+  const priv = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y, d: jwk.d }, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const pub = new Uint8Array([4, ...unb64u(jwk.x), ...unb64u(jwk.y)]);
   const id = b64u(await crypto.subtle.digest('SHA-256', pub)).slice(0, 16);
-  me = { id, name, pub: b64u(pub), priv: kp.privateKey };
+  me = { id, name, pub: b64u(pub), priv };
+  keyCache.clear();
   await idb.set('me', me);
 }
+
+// ---------------------------------------------------------------- backup (the vault), unlocked by a passkey
+// Nobody types or keeps a key. The device key (20 random bytes) lives inside a passkey that the
+// phone's password manager keeps and syncs (iCloud Keychain, Google Password Manager): it's the
+// passkey's user handle, which the browser hands back only to this site, after Face ID or a
+// fingerprint. So "I already use Drop" on a new phone or browser is one tap. From the device key
+// the phone derives
+// where its backup lives on the site (k), the secret that allows changing it (auth), and the key
+// that encrypts it (never leaves the phone). The backup holds the key pair, name, friends and
+// groups, so typing the device key in any browser brings back the same user: same id, same friends.
+let vault = null; // { k, auth, aes (CryptoKey), priv: sealed private key, at, dirty, pk (passkey id), written }
+const passkeysOk = () => !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+// Save the device key in a new passkey. Call it first thing in a tap (Safari wants the tap fresh).
+async function makePasskey(raw, name) {
+  if (!passkeysOk()) return null;
+  try {
+    const c = await navigator.credentials.create({ publicKey: {
+      rp: { name: 'Drop', id: location.hostname },
+      user: { id: raw, name: `${name} \u00b7 Drop`, displayName: name },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'preferred' },
+      attestation: 'none', timeout: 120000 } });
+    return c ? b64u(c.rawId) : null;
+  } catch (e) { return null; } // cancelled, or no passkeys here
+}
+// The device key back from the user's passkey (the phone shows its passkey picker)
+async function passkeyKey() {
+  if (!passkeysOk()) throw new Error('This browser has no passkeys. Use the written key if you made one.');
+  let a;
+  try {
+    a = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname, userVerification: 'preferred', timeout: 120000 } });
+  } catch (e) { throw new Error(e && e.name === 'NotAllowedError' ? 'No passkey chosen. Tap again and pick your Drop passkey.' : "Couldn't open your passkeys. Try again."); }
+  const h = a && a.response && a.response.userHandle;
+  if (!h || h.byteLength !== 20) throw new Error("That passkey isn't a Drop backup.");
+  return { raw: new Uint8Array(h), pk: b64u(a.rawId) };
+}
+// Tell the password manager a passkey no longer works (newer browsers), so it stops offering it
+function forgetPasskey(pk) {
+  try { if (pk && PublicKeyCredential.signalUnknownCredential) PublicKeyCredential.signalUnknownCredential({ rpId: location.hostname, credentialId: pk }).catch(() => {}); } catch (e) {}
+}
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function keyText(bytes) {
+  let bits = '', out = '';
+  for (const b of bytes) bits += b.toString(2).padStart(8, '0');
+  for (let i = 0; i + 5 <= bits.length; i += 5) out += B32[parseInt(bits.slice(i, i + 5), 2)];
+  return out.match(/.{1,4}/g).join('-');
+}
+function keyBytes(text) {
+  const t = String(text || '').toUpperCase().replace(/0/g, 'O').replace(/1/g, 'I').replace(/8/g, 'B').replace(/[^A-Z2-7]/g, '');
+  if (t.length !== 32) return null;
+  let bits = '';
+  for (const ch of t) bits += B32.indexOf(ch).toString(2).padStart(5, '0');
+  return new Uint8Array(bits.match(/.{8}/g).map(b => parseInt(b, 2)));
+}
+async function vaultKeys(raw) {
+  const hk = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveBits', 'deriveKey']);
+  const kdf = info => ({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('pr-drop-vault'), info: enc.encode(info) });
+  const k = b64u(await crypto.subtle.deriveBits(kdf('pr-drop/vault/id'), hk, 128));
+  const auth = b64u(await crypto.subtle.deriveBits(kdf('pr-drop/vault/auth'), hk, 256));
+  const aes = await crypto.subtle.deriveKey(kdf('pr-drop/vault/key'), hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  return { k, auth, aes };
+}
+async function sealBox(aes, obj, label) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(label) }, aes, enc.encode(JSON.stringify(obj)));
+  return { n: b64u(iv), c: b64u(ct) };
+}
+async function openBox(aes, b, label) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(b.n), additionalData: enc.encode(label) }, aes, unb64u(b.c));
+  return JSON.parse(dec.decode(pt));
+}
+const vaultApi = body => fetch('/api/vault', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+// A backup of this key pair under device key `raw`
+async function newVault(jwk, raw, pk = null, written = false) {
+  const { k, auth, aes } = await vaultKeys(raw);
+  vault = { k, auth, aes, priv: await sealBox(aes, { x: jwk.x, y: jwk.y, d: jwk.d }, 'priv'), at: 0, dirty: true, pk, written };
+  await idb.set('vault', vault);
+  await pushVault();
+}
+const backedUp = () => !!(vault && (vault.pk || vault.written));
+// Upload the backup (encrypted here). If it fails it's marked, and tried again later.
+let vaultBusy = null;
+async function pushVault() {
+  if (!vault || !me) return false;
+  if (vaultBusy) return vaultBusy;
+  vaultBusy = (async () => {
+    try {
+      const keep = Object.fromEntries(Object.entries(friends).filter(([, f]) => !f.temp));
+      const data = await sealBox(vault.aes, { name: me.name, friends: keep, groups: typeof groups === 'object' ? groups : {} }, 'data');
+      const r = await vaultApi({ k: vault.k, auth: vault.auth, vault: { v: 1, priv: vault.priv, data } });
+      if (!r.ok) throw new Error('vault ' + r.status);
+      vault.at = Date.now(); vault.dirty = false;
+    } catch (e) { vault.dirty = true; }
+    await idb.set('vault', vault).catch(() => {});
+    return !vault.dirty;
+  })();
+  try { return await vaultBusy; } finally { vaultBusy = null; }
+}
+let vaultTimer = 0;
+function vaultSoon() { if (!vault) return; vault.dirty = true; clearTimeout(vaultTimer); vaultTimer = setTimeout(pushVault, 3000); }
+window.addEventListener('online', () => { if (vault && vault.dirty) pushVault(); });
+setInterval(() => { if (vault && vault.dirty && !document.hidden) pushVault(); }, 2 * 60 * 1000);
+// "I already use Drop": the same user back, from the passkey (raw bytes) or a written key (text)
+async function restoreFrom(input, pk = null) {
+  const raw = input instanceof Uint8Array ? input : keyBytes(input);
+  if (!raw) throw new Error('A written key has 32 letters and digits, like ABCD-EFGH-…');
+  const { k, auth, aes } = await vaultKeys(raw);
+  let r;
+  try { r = await fetch('/api/vault?k=' + k, { cache: 'no-store' }); } catch (e) { throw new Error("You're offline. Connect to the internet, then try again."); }
+  if (r.status === 404) throw new Error(pk ? 'That passkey belongs to a Drop user that was deleted or replaced. Pick another, or start new.' : 'No Drop user has this key. Check it, letter by letter.');
+  if (!r.ok) throw new Error("Couldn't reach Drop. Try again in a moment.");
+  const v = (await r.json()).vault;
+  let jwk, data;
+  try { jwk = await openBox(aes, v.priv, 'priv'); data = await openBox(aes, v.data, 'data'); }
+  catch (e) { throw new Error("That device key doesn't open this backup."); }
+  await setIdentity(jwk, cleanName(data.name) || 'My device');
+  friends = data.friends && typeof data.friends === 'object' ? data.friends : {};
+  for (const f of Object.values(friends)) delete f.temp;
+  await idb.set('friends', friends);
+  groups = data.groups && typeof data.groups === 'object' ? data.groups : {};
+  await idb.set('groups', groups);
+  vault = { k, auth, aes, priv: v.priv, at: v.at || Date.now(), dirty: false, pk, written: !pk };
+  await idb.set('vault', vault);
+}
+// The same user under a new device key (a new passkey, or a written key); the old one stops working
+async function renewVault(raw, pk, written = false) {
+  const old = vault;
+  const jwk = await openBox(old.aes, old.priv, 'priv');
+  await newVault(jwk, raw, pk, written);
+  if (!vault.dirty) vaultApi({ k: old.k, auth: old.auth, del: true }).catch(() => {});
+  if (old.pk && old.pk !== pk) forgetPasskey(old.pk);
+}
+// Users from before device keys: their private key can't be copied out, so they get a new key pair.
+// Each friend is told the new key (sealed with the old one, live and in the mailbox), and moves us
+// over to it by themselves: friendships carry on.
+async function upgradeIdentity(raw, pk, written = false) {
+  const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const newPub = b64u(new Uint8Array([4, ...unb64u(jwk.x), ...unb64u(jwk.y)]));
+  for (const f of Object.values(friends).filter(f => f.confirmed && !f.temp)) {
+    try {
+      const env = await seal(f, { t: 'rekey', pub: newPub, name: me.name });
+      if (relayUp) client.publish(TOPIC(f.id), JSON.stringify(env));
+      await fetch('/api/mailbox', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: f.id, from: me.id, env }) });
+    } catch (e) { /* they'll be told by the next friend code instead */ }
+  }
+  await setIdentity(jwk, me.name);
+  await newVault(jwk, raw, pk, written);
+}
+// A friend moved to a new key pair (they made their device key)
+async function rekeyFriend(f, msg) {
+  if (typeof msg.pub !== 'string' || f.temp) return;
+  const nid = await idOf(msg.pub);
+  if (nid === f.id || nid === me.id) return;
+  if (!friends[nid] || friends[nid].temp) friends[nid] = { ...f, id: nid, pub: msg.pub };
+  delete friends[f.id]; keyCache.delete(f.id); keyCache.delete(nid);
+  for (const g of Object.values(groups)) g.members = [...new Set(g.members.map(m => (m === f.id ? nid : m)))];
+  await saveGroups(); await saveFriends();
+  seen.delete(f.id);
+  signal(friends[nid], { t: 'here', name: me.name });
+  leavePushAddress(true); render();
+}
+// Wipe Drop from this browser (friends, files, settings). The vault on the site is left alone.
+async function wipeLocal() {
+  try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {}
+  try { await (await navigator.storage.getDirectory()).removeEntry('drop', { recursive: true }); } catch (e) {}
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith('drop-')) localStorage.removeItem(k); } catch (e) {}
+  await idb.clear();
+}
+// The key, shown once: Done only after "I've saved it"
+function showDeviceKey(text, first) {
+  const sh = $('keySheet');
+  $('keyText').textContent = text;
+  $('keyLead').textContent = first ? 'Your written key' : 'Your new written key';
+  $('keyOk').checked = false; $('keyDone').disabled = true;
+  if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+  return new Promise(res => { $('keyDone').onclick = () => { sh.close(); res(); }; });
+}
+$('keySheet').addEventListener('cancel', e => e.preventDefault()); // no closing it by accident
+$('keyOk').addEventListener('change', e => { $('keyDone').disabled = !e.target.checked; });
+$('keyCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('keyText').textContent); toast('Device key copied. Paste it somewhere safe, like a password manager.'); }
+  catch (e) { toast("Couldn't copy. Write it down instead."); }
+});
+$('keySave').addEventListener('click', () => {
+  const body = `Drop device key for ${me ? me.name : 'my device'}\n\n${$('keyText').textContent}\n\nOpen Drop in any browser, tap "I already use Drop", and type this key to get the same you back, friends and all.\nKeep it private: whoever has it can be you on Drop.\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type: 'text/plain' }));
+  a.download = 'Drop device key.txt';
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
+// Built-in browsers of other apps (Instagram, Facebook, Gmail on iPhone, ...) keep their own storage,
+// and often throw it away: a Drop user made there is lost. Send people to their real browser.
+const inAppBrowser = () => /FBAN|FBAV|FB_IAB|Instagram|LinkedInApp|Snapchat|Line\/|MicroMessenger|Twitter|GSA\/|; wv\)/.test(navigator.userAgent);
 // Temporary contacts (a one-time link, someone nearby) live only in memory: never written down
-const saveFriends = () => idb.set('friends', Object.fromEntries(Object.entries(friends).filter(([, f]) => !f.temp)));
+const saveFriends = () => { vaultSoon(); return idb.set('friends', Object.fromEntries(Object.entries(friends).filter(([, f]) => !f.temp))); };
 const cleanName = s => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
 const idOf = async pubB64 => b64u(await crypto.subtle.digest('SHA-256', unb64u(pubB64))).slice(0, 16);
 
@@ -233,7 +440,7 @@ async function onRelay(payload) {
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.n), additionalData: enc.encode(`${env.f}>${me.id}`) }, k.sig, unb64u(env.c));
     msg = JSON.parse(dec.decode(pt));
   } catch (e) { return; } // not for us, or tampered with
-  const stored = msg.t === 'pushaddr'; // left on the relay earlier: may be days old, that's fine
+  const stored = msg.t === 'pushaddr' || msg.t === 'rekey'; // left in the mailbox earlier: may be days old, that's fine
   if ((!stored && Math.abs(Date.now() - msg.ts) > MAX_AGE) || seenMids.has(msg.mid)) return;
   seenMids.set(msg.mid, Date.now());
   if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
@@ -274,6 +481,7 @@ async function onRelay(payload) {
     closeAdd(); render();
     return;
   }
+  if (msg.t === 'rekey') { await rekeyFriend(f, msg); return; }
   if (!stored) seen.set(f.id, Date.now()); // a stored address says nothing about them being online now
   if (msg.name && cleanName(msg.name) && cleanName(msg.name) !== f.name) { f.name = cleanName(msg.name); saveFriends(); }
   if ('push' in msg && (msg.ts || 0) >= (f.pushAt || 0)) { // their push address (or null: notifications off), newest wins
@@ -1477,7 +1685,7 @@ $('settingsClose').addEventListener('click', () => settingsSheet.close());
 $('nameBtn').addEventListener('click', async () => {
   const n = cleanName(prompt('Name this device (your friends see it):', me.name));
   if (!n || n === me.name) return;
-  me.name = n; await idb.set('me', me); announce(); render();
+  me.name = n; await idb.set('me', me); vaultSoon(); announce(); render();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -1980,6 +2188,7 @@ function renderHome() {
 function renderForYou(fs) {
   const off = pref('fyOff', []);
   const items = [];
+  if (!backedUp()) items.push({ id: 'backup', icon: 'lock', round: 'accent', title: 'Turn on backup', sub: 'Save a passkey: Face ID or your fingerprint brings Drop and your friends back on any phone or browser.', cta: 'Turn on', fn: () => { openSettings(); setPage('setKey'); } });
   if (!fs.length) items.push({ id: 'add', icon: 'userplus', round: 'green', title: 'Add your first friend', sub: 'Show your code, or scan theirs. It takes ten seconds.', cta: 'Add', fn: openAdd });
   if (pushSupported() && (Notification.permission === 'default' || (Notification.permission === 'granted' && !myPush)))
     items.push({ id: 'notify', icon: 'bell', round: 'accent', title: 'Turn on notifications', sub: 'Get pinged when a friend sends you files, even with Drop closed.', cta: 'Turn on', fn: () => $('notifyBtn').click() });
@@ -2469,7 +2678,7 @@ function renderAsks() {
 // (each their own encrypted copy); a group card shows who has it.
 let groups = {}; // gid -> { gid, name, members: [fid] }
 (async () => { groups = (await idb.get('groups')) || {}; quickSig = ''; friendsSig = ''; if (me) render(); })();
-const saveGroups = () => { friendsSig = ''; return idb.set('groups', groups); };
+const saveGroups = () => { friendsSig = ''; vaultSoon(); return idb.set('groups', groups); };
 let editingGroup = null;
 const groupPicked = new Set();
 function openGroup(g = null) {
@@ -3305,7 +3514,57 @@ function renderSetSubs() {
     : Notification.permission === 'denied' ? 'Blocked in browser settings'
     : (Notification.permission === 'granted' && myPush) ? 'On' : 'Off';
   $('filesSub').textContent = pref('autoSave', false) && !isIOS ? 'Saved automatically' : 'Saved when you tap Save';
+  renderKeyPage();
 }
+
+// Settings: Backup
+function renderKeyPage() {
+  const when = vault && vault.at ? new Date(vault.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  $('keySub').textContent = !backedUp() ? 'Off' : vault.dirty ? 'On · waiting to upload' : vault.pk ? 'On · passkey' : 'On · written key';
+  $('keyStatus').textContent = !backedUp()
+    ? 'Backup is off. If this browser forgets Drop, your friends are gone. Turn it on: your phone saves a passkey for Drop, and Face ID or your fingerprint brings everything back on any phone or browser.'
+    : (vault.pk ? 'Backed up with a passkey in your password manager (iCloud Keychain or Google Password Manager). On a new phone or browser, open Drop, tap I already use Drop, and use Face ID or your fingerprint.'
+      : 'Backed up with a written key. On a new phone or browser, open Drop, tap I already use Drop, then Use a written key.')
+      + (vault.dirty ? ' The latest changes upload when you\u2019re online.' : ` Up to date (${when}).`);
+  $('keyNew').textContent = vault && vault.pk ? 'Save a new passkey' : 'Turn on backup';
+  $('keyNew').hidden = !passkeysOk();
+  $('keyWritten').textContent = passkeysOk() ? 'No passkeys? Use a written key instead' : 'Turn on backup with a written key';
+}
+// Back up under a new device key: a passkey (or a written key). Old users get a new key pair first.
+async function turnOnBackup(written) {
+  const raw = crypto.getRandomValues(new Uint8Array(20));
+  const pk = written ? null : await makePasskey(raw, me.name); // first thing in the tap
+  if (!written && !pk) { toast('No passkey saved, so backup is still off. Try again, or use a written key.'); return; }
+  const upgraded = !vault;
+  if (upgraded) await upgradeIdentity(raw, pk, written); else await renewVault(raw, pk, written);
+  if (vault.dirty) toast("Saved here. The backup uploads when you're online.");
+  else if (!written) toast('Backup is on. Face ID or your fingerprint brings Drop back anywhere.');
+  if (written) { settingsSheet.close(); await showDeviceKey(keyText(raw), true); }
+  if (upgraded) location.reload(); // listen on the new id
+  renderKeyPage(); fySig = ''; renderHome();
+}
+for (const [id, written] of [['keyNew', false], ['keyWritten', true]]) $(id).addEventListener('click', async () => {
+  tap();
+  if (written && backedUp() && !confirm('Use a written key instead? Your current backup key stops working.')) return;
+  const b = $(id); b.disabled = true;
+  try { await turnOnBackup(written); } catch (e) { toast("Couldn't turn on backup. Try again."); }
+  finally { b.disabled = false; renderKeyPage(); }
+});
+$('keyLeave').addEventListener('click', async () => {
+  tap();
+  if (!backedUp()) { if (!confirm('Backup is off: removing Drop here loses your friends for good. Remove anyway?')) return; }
+  else if (!confirm(`Remove Drop from this browser? Received files you haven\u2019t saved are deleted. ${vault.pk ? 'Your passkey' : 'Your written key'} brings this same you back in any browser.`)) return;
+  if (vault && vault.dirty && !(await pushVault()) && !confirm("Your latest friends haven't uploaded yet (you're offline). Remove anyway?")) return;
+  await wipeLocal(); location.reload();
+});
+$('keyDelete').addEventListener('click', async () => {
+  tap();
+  const typed = prompt('Delete your Drop user everywhere? Your friends lose you, your backup is deleted, and this can\u2019t be undone. Type DELETE to confirm.');
+  if ((typed || '').trim().toUpperCase() !== 'DELETE') return;
+  for (const f of Object.values(friends).filter(f => f.confirmed && !f.temp)) await signal(f, { t: 'bye' }).catch(() => {});
+  if (vault) { try { await vaultApi({ k: vault.k, auth: vault.auth, del: true }); } catch (e) {} forgetPasskey(vault.pk); }
+  await wipeLocal(); location.reload();
+});
 
 // ---------------------------------------------------------------- start
 async function start() {
@@ -3316,11 +3575,51 @@ async function start() {
   await loadMe();
   if (!me) {
     $('setup').hidden = false;
+    if (inAppBrowser()) { // a user made here would be lost: open Drop in the phone's own browser instead
+      $('setupNew').hidden = true; $('setupInApp').hidden = false;
+      $('inAppCopy').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(location.href); toast('Link copied. Paste it in Safari or Chrome.'); } catch (e) { toast('Tap ⋯ and choose Open in browser.'); }
+      });
+      return;
+    }
     const guess = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Laptop';
     $('setupName').value = guess;
-    await new Promise(res => $('setupForm').addEventListener('submit', e => { e.preventDefault(); if (cleanName($('setupName').value)) res(); }));
-    await makeMe(cleanName($('setupName').value));
+    $('setupTyped').addEventListener('click', () => { $('setupNew').hidden = true; $('setupRestore').hidden = false; $('restoreKey').focus(); });
+    $('setupBack').addEventListener('click', () => { $('setupRestore').hidden = true; $('setupNew').hidden = false; });
+    if (!passkeysOk()) { $('setupHave').hidden = true; $('setupPasskeyHint').hidden = true; }
+    let busy = false;
+    const say = t => { $('setupMsg').hidden = !t; $('setupMsg').textContent = t || ''; };
+    const made = await new Promise(res => {
+      $('setupForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        const n = cleanName($('setupName').value);
+        if (!n || busy) return;
+        busy = true; say('');
+        const raw = crypto.getRandomValues(new Uint8Array(20));
+        const pk = await makePasskey(raw, n); // the phone offers to save a passkey for Drop: that's the backup
+        try { await makeMe(n, raw, pk); res(pk ? 'passkey' : 'none'); }
+        catch (err) { busy = false; toast("Couldn't set up Drop here. Try again."); }
+      });
+      $('setupHave').addEventListener('click', async () => {
+        if (busy) return;
+        busy = true; say('');
+        try {
+          const { raw, pk } = await passkeyKey();
+          say('Restoring…');
+          await restoreFrom(raw, pk); res(null);
+        } catch (err) { busy = false; say(err.message || "Couldn't restore. Try again."); }
+      });
+      $('restoreForm').addEventListener('submit', async e => {
+        e.preventDefault();
+        if (busy) return;
+        busy = true; $('restoreMsg').hidden = false; $('restoreMsg').textContent = 'Restoring…';
+        try { await restoreFrom($('restoreKey').value); res(null); }
+        catch (err) { busy = false; $('restoreMsg').textContent = err.message || "Couldn't restore. Try again."; }
+      });
+    });
     $('setup').hidden = true;
+    if (!made) toast(`Welcome back, ${me.name}. Your friends are here.`);
+    else if (made === 'none') toast('Backup is off for now. Turn it on in Settings so you never lose your friends.');
   }
   $('main').hidden = false; $('tabs').hidden = false;
   loadHist();
@@ -3331,6 +3630,7 @@ async function start() {
   connectRelay();
   render();
   refreshPush().then(() => { announce(); leavePushAddress(); });
+  if (vault && vault.dirty) pushVault();
   collectMailbox();
   openLink(location.hash);
   restoreQueue().catch(() => {});
