@@ -3697,15 +3697,30 @@ async function start() {
 // A Drop code or link opened from outside (the phone's camera, a chat): add the friend or get the files.
 // Each link is acted on once, however it arrives (page load, hash change, or the installed app).
 const linksOpened = new Set();
+// A link or text handed over by the iPhone Shortcut "Share to Drop": /#share=<URL-encoded text>.
+// Everything after # stays on the phone (browsers never send it to the server).
+function parseShare(text) {
+  const m = /#share=([^#]*)/.exec(String(text || ''));
+  if (!m) return null;
+  let t;
+  try { t = decodeURIComponent(m[1]); } catch (e) { return null; }
+  t = t.replace(/\r\n?/g, '\n').trim().slice(0, 100000);
+  return t || null;
+}
 function openLink(text) {
   if (!me) return;
-  const inv = parseInvite(text), get = !inv && parseGet(text);
-  if (!inv && !get) return;
+  const inv = parseInvite(text), get = !inv && parseGet(text), shared = !inv && !get && parseShare(text);
+  if (!inv && !get && !shared) return;
   if (location.hash) history.replaceState(null, '', location.pathname);
-  const key = inv ? 'a' + inv.p + inv.t : 'g' + get.p + get.t;
+  const key = inv ? 'a' + inv.p + inv.t : get ? 'g' + get.p + get.t : 's' + shared;
   if (linksOpened.has(key)) return;
   linksOpened.add(key);
-  if (inv) useInvite(inv); else useGet(get);
+  if (inv) useInvite(inv);
+  else if (get) useGet(get);
+  else { // a link or some text: send it like any other file
+    const link = /^https?:\/\/\S+$/i.test(shared);
+    chooseFriend([new File([shared + '\n'], link ? 'Shared link.txt' : 'Shared text.txt', { type: 'text/plain' })], 'share');
+  }
 }
 window.addEventListener('hashchange', () => openLink(location.hash));
 // Installed Drop on Android/desktop: a scanned link opens in the Drop window that is already open
