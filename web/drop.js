@@ -1361,7 +1361,7 @@ function renderPush() {
   const card = $('notify'), btn = $('notifyBtn'), text = $('notifyText');
   if (!card) return;
   // A dot on the settings button while notifications could be turned on but aren't
-  $('settingsBtn').classList.toggle('attn', pushSupported() && Notification.permission !== 'denied' && !(Notification.permission === 'granted' && myPush));
+  $('settingsBtn').classList.toggle('attn', pushSupported() && Notification.permission === 'default');
   card.hidden = false; btn.hidden = false;
   if (!pushSupported()) {
     if (isIOS && !standalone()) {
@@ -2256,8 +2256,12 @@ function renderForYou(fs) {
   const items = [];
   if (!backedUp()) items.push({ id: 'backup', icon: 'lock', round: 'accent', title: 'Turn on backup', sub: 'Save a passkey: Face ID or your fingerprint brings Drop and your friends back on any phone or browser.', cta: 'Turn on', fn: () => { openSettings(); setPage('setKey'); } });
   if (!fs.length) items.push({ id: 'add', icon: 'userplus', round: 'green', title: 'Add your first friend', sub: 'Show your code, or scan theirs. It takes ten seconds.', cta: 'Add', fn: openAdd });
-  if (pushSupported() && (Notification.permission === 'default' || (Notification.permission === 'granted' && !myPush)))
+  // Only while notifications are off: not yet allowed, or blocked. Once allowed, Home stays quiet
+  // (a push address that failed to register is explained in Settings → Notifications instead).
+  if (pushSupported() && Notification.permission === 'default')
     items.push({ id: 'notify', icon: 'bell', round: 'accent', title: 'Turn on notifications', sub: 'Get pinged when a friend sends you files, even with Drop closed.', cta: 'Turn on', fn: () => $('notifyBtn').click() });
+  else if (pushSupported() && Notification.permission === 'denied')
+    items.push({ id: 'notifyOff', icon: 'bell', round: 'accent', title: 'Notifications are off', sub: 'You won\u2019t be pinged when friends send files. Allow notifications for Drop in your phone or browser settings.', cta: 'How', fn: () => { openSettings(); setPage('setNotify'); } });
   if (!standalone()) items.push({ id: 'install', icon: 'phone', round: 'blue', title: 'Put Drop on your home screen',
     sub: isIOS ? 'Tap Share, then Add to Home Screen. It opens like an app and keeps your files safe.' : 'It opens like an app and keeps your friends and files safe.',
     cta: installEvt ? 'Install' : '', fn: installEvt ? async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; fySig = ''; renderHome(); } : null });
