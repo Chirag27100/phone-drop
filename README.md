@@ -1,7 +1,8 @@
 # Drop
 
 Send full-quality photos, videos and files between any iPhone, Android phone or laptop: phone to phone,
-end-to-end encrypted. A web app (install it to the Home Screen / as an app); no server stores your files.
+end-to-end encrypted. A web app (install it to the Home Screen / as an app); no server stores your files, except
+encrypted copies you choose to leave for a friend who is offline (see *Send and forget*).
 
 ## Using it
 - **Add a friend once:** Add friend, then one of you shows the code and the other taps *Scan their code*. Or *Share a
@@ -12,6 +13,8 @@ end-to-end encrypted. A web app (install it to the Home Screen / as an app); no 
   stay listed after a reload until you save and clear them.
 - **Both devices need Drop open** during a transfer. With notifications on, a friend is pinged when you send and
   their Drop is closed, and when a transfer pauses because one of you left Drop.
+- **Send and forget:** if a friend isn't on Drop, tap *Send now* on the waiting transfer and close Drop. The files are
+  uploaded encrypted to Drop's server; their Drop collects and checks them the next time it opens. Up to 1 GB per send.
 - **Fastest when together:** Personal Hotspot on one phone, the other joins it (no mobile data used).
 
 ## Security
@@ -20,10 +23,19 @@ you; signalling over a public MQTT relay is encrypted per friend pair. Files go 
 is also encrypted with AES-256-GCM under a per-transfer key, and every file is checked with a SHA-256 chain. Friends
 can compare a *safety code* to rule out an intercepted pairing. App lock: Face ID / fingerprint or a PIN.
 
+*Send and forget* stores files on Drop's server (Netlify Blobs), encrypted on the sender's phone with a per-delivery
+AES-256-GCM key derived from the pair's shared secret, with the same per-piece encryption and SHA-256 chain check as a
+live transfer. The server holds only ciphertext, opaque ids and byte counts: it can't read the files or their names.
+Only the two phones can find, read or delete a delivery (a secret both derive; the server keeps only its hash). Copies
+are deleted as soon as the friend's Drop collects them, or after 7 days at most. Limits: 1 GB per send, 2 GB and 20
+sends waiting from one person to another.
+
 ## Setup (Netlify)
 Netlify publishes `web/`; `netlify/functions/` adds:
 - `/api/ping` + `/api/mailbox`: notifications (push addresses are exchanged encrypted, via the mailbox).
   One-time keys: `node tools/setup-push.mjs`, then deploy.
+- `/api/inbox` + `inbox-sweep` (daily): *Send and forget*, encrypted files waiting for an offline friend (Netlify
+  Blobs store `drop-inbox`, nothing to set up).
 - `/api/turn` (optional): a relay for networks that block direct links. `node tools/setup-turn.mjs` with a
   Cloudflare TURN key, then deploy.
 
@@ -33,5 +45,5 @@ Netlify publishes `web/`; `netlify/functions/` adds:
 | `web/index.html`, `web/drop.js`, `web/drop.css` | The app |
 | `web/store-worker.js` | Writes received files to the browser's private storage as they arrive |
 | `web/sw.js` | Offline, install, notifications, streamed saving, Share → Drop |
-| `netlify/functions/` | `ping.mjs` (push), `mailbox.mjs` (encrypted push-address exchange), `turn.mjs` (relay credentials) |
+| `netlify/functions/` | `ping.mjs` (push), `mailbox.mjs` (encrypted push-address exchange), `inbox.mjs` + `inbox-sweep.mjs` (send and forget), `turn.mjs` (relay credentials) |
 | `tools/` | One-time key setup scripts |

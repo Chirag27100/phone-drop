@@ -422,6 +422,7 @@ async function collectMailbox() {
     const { items } = await r.json();
     for (const env of items || []) await onRelay(enc.encode(JSON.stringify(env))).catch(() => {});
   } catch (e) { /* offline, or an older site without the mailbox */ }
+  inboxCollect(); // and files friends left on Drop's server (send and forget)
 }
 setInterval(() => { if (!document.hidden) collectMailbox(); }, 5 * 60 * 1000);
 
@@ -531,6 +532,8 @@ async function onRelay(payload) {
     case 'delivered': { const x = xfers.get(msg.xid); if (x && x.dir === 'out' && x.state !== 'done') { closePc(x); setState(x, 'done', 'Delivered and checked.'); } break; }
     case 'decline': { const x = xfers.get(msg.xid); if (x && x.dir === 'out') { setState(x, 'declined'); closePc(x); } break; }
     case 'cancel': { const x = xfers.get(msg.xid); if (x) { setState(x, 'cancelled'); closePc(x); dropFiles(x); } break; }
+    case 'inbox': inboxCollect(); break;                // send and forget: they left files on Drop's server
+    case 'collected': inboxCollected(f, msg); break;   // ...and we collected what they left
   }
   render();
 }
@@ -689,6 +692,7 @@ function setState(x, s, note = '') {
     if (x.queued) unqueue(x).catch(() => {});
     if (x.dir === 'in') partialDrop(x.xid).catch(() => {});
     if (x.temp) setTimeout(() => forgetTemp(x.fid), 4000);
+    if (x.viaInbox) inboxSettled(x, s).catch(() => {}); // send and forget: the server copy goes
   }
   if (s === 'waiting' && x.dir === 'out' && !x.queued && !x.temp) enqueue(x).catch(() => {}); // they're away: keep it until they're back
   render(); keepAwake();
@@ -780,6 +784,7 @@ async function startSend(f, fileList, extra = null) {
 // Redraw one transfer's card (its file list changed, not its state)
 function refreshCard(x) { const c = cards.get(x.xid); if (c) { c.key = ''; render(); } }
 async function sendOffer(x) {
+  if (x.viaInbox || inboxUpIds.has(x.xid)) return inboxUpload(x); // going via Drop's server instead (send and forget)
   const f = friends[x.fid];
   if (!f) return setState(x, 'failed', 'No longer a friend.');
   closePc(x);
@@ -1207,6 +1212,7 @@ async function restoreReceived() {
   await idb.set('partial', parts);
   const keep = new Set([...kept, ...parts].flatMap(r => r.meta.map((m, i) => r.xid + '-' + i)));
   for (const q of (await idb.get('queue')) || []) q.meta.forEach((m, i) => keep.add(qname(q.xid, i)));
+  for (const p of (await idb.get('inboxIn')) || []) p.meta.forEach((m, i) => keep.add(p.xid + '-' + i)); // half-collected (send and forget)
   for (const n of names) if (!keep.has(n) && !n.startsWith('.')) store.remove(n).catch(() => {});
   render();
   autoDelete().catch(() => {});
@@ -1567,6 +1573,7 @@ function card(x) {
   }
   if (x.dir === 'out' && (x.state === 'lost' || x.state === 'waiting')) btn('Try again', '', () => sendOffer(x));
   if (x.dir === 'out' && x.state === 'waiting' && (friends[x.fid] || {}).push) btn('Ping again', 'quiet', () => pingFor(x));
+  inboxCard(x, c, btn); // send and forget
   if (['connecting', 'waiting', 'sending', 'receiving', 'lost'].includes(x.state)) {
     btn('Cancel', 'quiet', () => { const fr = friends[x.fid]; if (fr) signal(fr, { t: 'cancel', xid: x.xid }); closePc(x); setState(x, 'cancelled'); dropFiles(x); });
   }
@@ -2467,6 +2474,325 @@ function renderWaiting() {
     c.append(r, t); box.append(c);
   }
   $('noIn').hidden = $('noIn').hidden || waitingFrom.size > 0;
+}
+
+// ---------------------------------------------------------------- send and forget (the inbox)
+// A friend's Drop is closed and you can't wait: "Send now" uploads the files to Drop's server
+// (/api/inbox), encrypted on this phone, and you can close Drop. Their Drop collects them the next
+// time it opens (or when the ping / our relay message arrives), checks every file exactly like a
+// live transfer, and deletes the server copy. The server deletes anything left after 7 days.
+//  - Keys: from the pair key (pairKeys, as fileKey does), one AES-256-GCM key per delivery, used
+//    with the same per-piece nonces (file, piece) and the same SHA-256 chain per file. The file
+//    names and sizes travel in a manifest under a second per-delivery key.
+//  - The box: a secret both phones derive for "sender → recipient". It is the only way to find,
+//    add to, read or delete deliveries on the server, which stores data under a hash of it.
+//  - Upload and download go in parts of INBOX_PP pieces (~2.9 MB; functions take ~6 MB at most).
+//    After each part a checkpoint (file, part, chain state) is written down, so closing Drop mid-way
+//    resumes from that part: the sender from its queued copy (enqueue), the receiver from what's on disk.
+// Hooks elsewhere: sendOffer (a delivery via the server never goes live), setState (cancel / fail),
+// card (the buttons), onRelay ('inbox', 'collected'), collectMailbox (collect too), restoreReceived
+// (keep half-collected files), start (resume uploads).
+const INBOX_PP = 48;                     // pieces per part
+const INBOX_MAX = 1024 * 1024 * 1024;    // per delivery (the server's limit, inbox.mjs)
+const INBOX_LIFE = 7 * 864e5;
+const inboxUpIds = new Set();            // deliveries being uploaded, from this visit or an earlier one
+let inboxCollecting = false;
+class InboxError extends Error { constructor(msg, kind = 'net') { super(msg); this.kind = kind; } } // net | fatal | gone
+const inboxAad = (xid, fi, ci, n) => enc.encode(`inbox|${xid}|${fi}|${ci}|${n}`);
+const inboxCt = (size, ci) => Math.min(size, (ci + 1) * CHUNK) - ci * CHUNK + 16; // bytes of one sealed piece
+const inboxWire = m => { const n = chunksOf(m.size); return m.size + 16 * n; };       // bytes of one file on the server
+
+// The box secret for from → to (both phones work out the same one) and the keys of one delivery
+const inboxBoxes = new Map();
+async function inboxBox(f, from, to) {
+  const id = `${from}>${to}|${f.pub}`;
+  if (inboxBoxes.has(id)) return inboxBoxes.get(id);
+  const k = await pairKeys(f.id, f.pub);
+  const h = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('pr-drop-inbox'), info: enc.encode(`pr-drop/inbox/box|${from}>${to}|` + [...k.salt].join(',')) },
+    k.hk, { name: 'HMAC', hash: 'SHA-256', length: 256 }, true, ['sign']);
+  const s = b64u(await crypto.subtle.exportKey('raw', h));
+  inboxBoxes.set(id, s);
+  return s;
+}
+async function inboxKey(f, xid, use = 'file') {
+  const k = await pairKeys(f.id, f.pub);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode(xid), info: enc.encode(`pr-drop/inbox/${use}/v1|` + [...k.salt].join(',')) },
+    k.hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+// Seal pieces c0..c1-1 of file fi (plain: their bytes), carrying the file's SHA-256 chain along
+async function inboxSealPart(key, xid, fi, n, c0, c1, plain, state) {
+  const ds = [], cts = [];
+  for (let ci = c0; ci < c1; ci++) {
+    const a = (ci - c0) * CHUNK, piece = new Uint8Array(plain, a, Math.min(plain.byteLength, a + CHUNK) - a);
+    ds.push(crypto.subtle.digest('SHA-256', piece));
+    cts.push(crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: inboxAad(xid, fi, ci, n) }, key, piece));
+  }
+  for (const d of ds) state = await chainFold(state, await d);
+  const parts = await Promise.all(cts), body = new Uint8Array(parts.reduce((a, p) => a + p.byteLength, 0));
+  let o = 0; for (const p of parts) { body.set(new Uint8Array(p), o); o += p.byteLength; }
+  return { body, state };
+}
+// ...and the other way: every piece must decrypt (right key, right place) or nothing is kept
+async function inboxOpenPart(key, xid, fi, size, n, c0, c1, data, state) {
+  const outs = []; let o = 0;
+  for (let ci = c0; ci < c1; ci++) {
+    const len = inboxCt(size, ci);
+    if (o + len > data.byteLength) throw new InboxError('A part from the server is the wrong size.', 'fatal');
+    outs.push(crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: inboxAad(xid, fi, ci, n) }, key, data.slice(o, o + len)));
+    o += len;
+  }
+  if (o !== data.byteLength) throw new InboxError('A part from the server is the wrong size.', 'fatal');
+  let plains;
+  try { plains = await Promise.all(outs); } catch (e) { throw new InboxError('A piece failed its security check, so collecting stopped.', 'fatal'); }
+  const plain = new Uint8Array(plains.reduce((a, p) => a + p.byteLength, 0));
+  o = 0;
+  for (const p of plains) { state = await chainStep(state, p); plain.set(new Uint8Array(p), o); o += p.byteLength; }
+  return { plain, state };
+}
+
+async function inboxApi(op, secret, { method = 'POST', q = '', body, raw = false } = {}) {
+  const headers = {};
+  if (secret) headers['x-drop-box'] = secret;
+  if (body !== undefined && !raw) headers['content-type'] = 'application/json';
+  return fetch(`/api/inbox?op=${op}${q}`, { method, headers, cache: 'no-store', body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
+}
+// A few tries with a pause in between; then it's "offline" and waits for the next chance
+async function inboxTry(fn) {
+  for (let t = 0; ; t++) {
+    let r = null;
+    try { r = await fn(); } catch (e) { /* no connection */ }
+    if (r && r.ok) return r;
+    if (r && r.status === 404) throw new InboxError('gone', 'gone');
+    if (r && r.status === 507) throw new InboxError("Drop's server has no room for more files from you to them right now (2 GB or 20 sends waiting).", 'fatal');
+    if (r && r.status >= 400 && r.status < 500) throw new InboxError(`Drop's server refused it (${r.status}).`, 'fatal');
+    if (t >= 3) throw new InboxError('No connection to Drop’s server.');
+    await sleep(1500 * 2 ** t);
+  }
+}
+const inboxDel = (box, xid) => inboxTry(() => inboxApi('del', box, { body: { did: xid } })).catch(() => {});
+
+// Checkpoints (IndexedDB 'inboxUp' for sending, 'inboxIn' for collecting), written one at a time
+let inboxSaving = Promise.resolve();
+function inboxSave(name, xid, entry) { // entry null: forget it
+  return (inboxSaving = inboxSaving.catch(() => {}).then(async () => {
+    const list = ((await idb.get(name)) || []).filter(e => e.xid !== xid);
+    if (entry) list.push(entry);
+    await idb.set(name, list.slice(-50));
+  }));
+}
+const inboxList = async name => { await inboxSaving.catch(() => {}); return (await idb.get(name)) || []; };
+
+// ---- sending: upload, then tell them
+async function inboxUpload(x) {
+  const f = friends[x.fid];
+  if (x.inboxBusy || x.dir !== 'out' || !f || f.temp || !x.files || ['done', 'declined', 'cancelled', 'failed'].includes(x.state)) return;
+  x.inboxBusy = true; x.viaInbox = true; inboxUpIds.add(x.xid);
+  closePc(x); clearTimeout(x.retryTimer); x.retryTimer = null;
+  let box = null;
+  try {
+    if (x.total > INBOX_MAX) throw new InboxError(`Too big to leave on Drop's server (${fmtSize(INBOX_MAX)} at most).`, 'fatal');
+    box = await inboxBox(f, me.id, f.id);
+    let up = (await inboxList('inboxUp')).find(u => u.xid === x.xid);
+    if (!up) { up = { xid: x.xid, fid: x.fid, fi: 0, p: 0, st: b64u(CHAIN0), roots: [], at: Date.now() }; await inboxSave('inboxUp', x.xid, up); }
+    if (!x.queued) await enqueue(x); // our own copy, so the upload carries on after Drop is closed
+    const key = await inboxKey(f, x.xid);
+    x.done = x.meta.slice(0, up.fi).reduce((a, m) => a + m.size, 0) + Math.min(up.p * INBOX_PP * CHUNK, (x.meta[up.fi] || { size: 0 }).size);
+    setState(x, 'sending', '');
+    let tick = { t: performance.now(), b: x.done };
+    for (let fi = up.fi; fi < x.files.length; fi++) {
+      const file = x.files[fi], n = chunksOf(file.size), parts = Math.ceil(n / INBOX_PP);
+      let state = fi === up.fi ? unb64u(up.st) : CHAIN0;
+      for (let p = fi === up.fi ? up.p : 0; p < parts; p++) {
+        if (x.state !== 'sending' || !x.viaInbox) { if (['cancelled', 'failed'].includes(x.state)) inboxDel(box, x.xid); return; } // cancelled meanwhile
+        const c0 = p * INBOX_PP, c1 = Math.min(n, c0 + INBOX_PP);
+        const plain = await file.slice(c0 * CHUNK, Math.min(file.size, c1 * CHUNK)).arrayBuffer();
+        const sealed = await inboxSealPart(key, x.xid, fi, n, c0, c1, plain, state);
+        await inboxTry(() => inboxApi('part', box, { method: 'PUT', q: `&did=${x.xid}&fi=${fi}&p=${p}`, body: sealed.body, raw: true }));
+        state = sealed.state;
+        x.done += plain.byteLength;
+        up = { ...up, fi, p: p + 1, st: b64u(state) };
+        if (p + 1 === parts) up = { ...up, fi: fi + 1, p: 0, st: b64u(CHAIN0), roots: [...up.roots.slice(0, fi), b64u(state)] };
+        await inboxSave('inboxUp', x.xid, up);
+        const now = performance.now();
+        if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; }
+        render();
+      }
+    }
+    if (x.state !== 'sending' || !x.viaInbox) return;
+    // Last, the manifest: names, sizes and each file's check. Until it's there the friend sees nothing.
+    const man = { v: 1, from: me.id, to: f.id, name: me.name, at: x.at, roots: up.roots,
+      files: x.meta.map(m => ({ name: m.name, size: m.size, type: m.type, fmt: m.fmt, ...(m.path ? { path: m.path } : {}) })) };
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`inbox|${x.xid}|manifest|${me.id}>${f.id}`) }, await inboxKey(f, x.xid, 'meta'), enc.encode(JSON.stringify(man)));
+    await inboxTry(() => inboxApi('commit', box, { body: { did: x.xid, meta: { n: b64u(iv), c: b64u(ct) } } }));
+    await inboxSave('inboxUp', x.xid, null); inboxUpIds.delete(x.xid);
+    x.done = x.total;
+    setState(x, 'done', `Uploaded, encrypted. ${nameOf(f)} gets it when they open Drop; you can close yours.`);
+    signal(f, { t: 'inbox' }); // their Drop is open after all: it collects now
+    if (f.push) ping(f.push, me.id, x.meta.length).then(r => { if (r.gone) { delete f.push; saveFriends(); } });
+  } catch (e) {
+    if (['done', 'declined', 'cancelled', 'failed'].includes(x.state)) return;
+    if (e instanceof InboxError && e.kind !== 'net') { // can't go via the server: back to waiting for them
+      x.viaInbox = false; inboxUpIds.delete(x.xid); x.inboxNo = e.kind === 'fatal' ? e.message : '';
+      await inboxSave('inboxUp', x.xid, null);
+      if (box) inboxDel(box, x.xid);
+      setState(x, 'waiting', `${e.kind === 'gone' ? 'The upload was lost on the server.' : e.message} It waits for ${nameOf(f)} to open Drop instead.`);
+    } else {
+      setState(x, 'waiting', `Upload paused (${(e && e.message) || 'no connection'}). It continues by itself when you're online.`);
+    }
+  } finally { x.inboxBusy = false; }
+}
+function inboxRetry() { for (const x of xfers.values()) if (x.dir === 'out' && x.viaInbox && x.state === 'waiting') inboxUpload(x); }
+// Uploads cut off when Drop closed: their files come back with the queue (restoreQueue), then carry on
+async function inboxBoot() { for (const u of await inboxList('inboxUp')) inboxUpIds.add(u.xid); }
+async function inboxResume() {
+  for (const u of await inboxList('inboxUp')) {
+    const x = xfers.get(u.xid), f = friends[u.fid];
+    if (x && x.dir === 'out') { inboxUpload(x); continue; }
+    inboxUpIds.delete(u.xid); await inboxSave('inboxUp', u.xid, null); // its files are gone: drop what was uploaded
+    if (f) inboxDel(await inboxBox(f, me.id, f.id), u.xid);
+  }
+}
+// Cancelled or failed (on either side): the server copy goes, and so does a half-collected one
+async function inboxSettled(x, s) {
+  if (s === 'done') return;
+  const f = friends[x.fid];
+  if (x.dir === 'out') { inboxUpIds.delete(x.xid); await inboxSave('inboxUp', x.xid, null); }
+  else { await inboxSave('inboxIn', x.xid, null); for (let i = 0; i < x.meta.length; i++) store.remove(x.xid + '-' + i).catch(() => {}); }
+  if (f) await inboxDel(await inboxBox(f, x.dir === 'out' ? me.id : f.id, x.dir === 'out' ? f.id : me.id), x.xid);
+}
+function inboxCollected(f, m) { // their Drop collected it and checked every file
+  const x = xfers.get(m.xid);
+  if (x && x.dir === 'out' && x.fid === f.id && x.viaInbox && x.state === 'done') setState(x, 'done', `${nameOf(f)} collected it. Delivered and checked.`);
+}
+// The transfer card: offer it, say where it is, take it back
+function inboxCard(x, c, btn) {
+  const f = friends[x.fid];
+  if (x.dir !== 'out' || !f || f.temp || f.near) return;
+  if (!x.viaInbox && ['waiting', 'lost'].includes(x.state) && x.files) {
+    if (x.total > INBOX_MAX) { c.append(el('div', 'x-hint', `Too big to leave on Drop's server (${fmtSize(INBOX_MAX)} at most), so it waits for ${nameOf(f)} here.`)); return; }
+    if (x.inboxNo) return; // the server said no already
+    btn('Send now', '', () => inboxUpload(x));
+    c.append(el('div', 'x-hint', `Send now and close Drop: ${nameOf(f)} gets it when they're back. Until then an encrypted copy waits on Drop's server, which can't read it, for 7 days at most.`));
+  } else if (x.viaInbox && x.state === 'done' && !/collected/.test(x.note)) {
+    btn('Take back', 'quiet', () => {
+      if (!confirm(`Take it back? ${nameOf(f)} won't get it.`)) return;
+      signal(f, { t: 'cancel', xid: x.xid });
+      setState(x, 'cancelled', "Taken back: deleted from Drop's server.");
+    });
+  } else if (x.viaInbox && ['sending', 'waiting'].includes(x.state)) {
+    c.append(el('div', 'x-hint', `Uploading an encrypted copy to Drop's server. If you close Drop, it carries on next time you open it.`));
+  }
+}
+window.addEventListener('online', () => { inboxRetry(); inboxCollect(); });
+setInterval(() => { if (navigator.onLine) inboxRetry(); }, 60000);
+
+// ---- receiving: collect what friends left for us
+async function inboxCollect() {
+  if (!me || inboxCollecting) return;
+  inboxCollecting = true;
+  try {
+    const fs = Object.values(friends).filter(f => f.confirmed && !f.temp && f.pub);
+    if (!fs.length) return;
+    const boxes = await Promise.all(fs.map(f => inboxBox(f, f.id, me.id)));
+    const r = await inboxApi('list', null, { body: { boxes } });
+    if (!r.ok) return;
+    const { items } = await r.json();
+    for (const it of (items || []).sort((a, b) => a.at - b.at)) {
+      const f = fs[it.b];
+      if (f && typeof it.did === 'string' && /^[A-Za-z0-9_-]{16}$/.test(it.did)) await inboxReceive(f, boxes[it.b], it).catch(() => {});
+    }
+  } catch (e) { /* offline, or a site without the inbox */ }
+  finally { inboxCollecting = false; }
+}
+async function inboxReceive(f, box, it) {
+  const old = xfers.get(it.did);
+  if (old && (old.dir !== 'in' || old.fid !== f.id)) return;
+  if (old && ['done', 'failed', 'cancelled'].includes(old.state)) return inboxDel(box, it.did); // collected (or refused) before: the delete didn't go through
+  if (old && old.state === 'receiving') return;
+  let man;
+  try {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(it.meta.n), additionalData: enc.encode(`inbox|${it.did}|manifest|${f.id}>${me.id}`) },
+      await inboxKey(f, it.did, 'meta'), unb64u(it.meta.c));
+    man = JSON.parse(dec.decode(pt));
+  } catch (e) { return inboxDel(box, it.did); } // not from them, or altered: never shown
+  if (!man || man.v !== 1 || man.from !== f.id || man.to !== me.id || !Array.isArray(man.files) || !man.files.length || man.files.length > 5000
+    || !Array.isArray(man.roots) || man.roots.length !== man.files.length) return inboxDel(box, it.did);
+  const meta = man.files.map(o => ({ name: cleanFile(o.name), size: Math.max(0, Math.floor(Number(o.size) || 0)), type: String(o.type || '').slice(0, 100),
+    fmt: String(o.fmt || '').slice(0, 40), ...(typeof o.path === 'string' && o.path ? { path: cleanPath(o.path) } : {}) }));
+  const total = meta.reduce((a, m) => a + m.size, 0);
+  if (meta.reduce((a, m) => a + inboxWire(m), 0) !== it.size) return inboxDel(box, it.did); // parts missing or extra
+  // Carry on from what's already on disk (Drop closed while collecting), file by file
+  const saved = (await inboxList('inboxIn')).find(e => e.xid === it.did);
+  const got = [];
+  for (let i = 0; i < meta.length; i++) {
+    let g = saved && saved.got && saved.got[i] ? { p: Math.max(0, saved.got[i].p | 0), st: saved.got[i].st, ok: !!saved.got[i].ok } : { p: 0, st: b64u(CHAIN0), ok: false };
+    if (g.p || g.ok) {
+      let size = -1;
+      try { size = (await store.file(it.did + '-' + i, 'x', '')).size; } catch (e) {}
+      if (size < (g.ok ? meta[i].size : Math.min(meta[i].size, g.p * INBOX_PP * CHUNK))) g = { p: 0, st: b64u(CHAIN0), ok: false };
+    }
+    got.push(g);
+  }
+  const done = got.reduce((a, g, i) => a + (g.ok ? meta[i].size : Math.min(meta[i].size, g.p * INBOX_PP * CHUNK)), 0);
+  const x = old || { xid: it.did, dir: 'in', fid: f.id, at: it.at, speed: 0, viaInbox: true };
+  Object.assign(x, { fromName: cleanName(man.name) || f.name, meta, total, done, note: '' });
+  xfers.set(x.xid, x);
+  const entry = { xid: x.xid, fid: f.id, meta, at: it.at, got };
+  await inboxSave('inboxIn', x.xid, entry);
+  // Will it fit? (the same check as a live offer)
+  try {
+    const e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    if (e && e.quota && e.quota - (e.usage || 0) < (total - done) * 1.05) {
+      return setState(x, 'lost', `Needs ${fmtSize(total)}; this browser lets Drop use about ${fmtSize(Math.max(0, e.quota - (e.usage || 0)))} here. Free up space: it waits on Drop's server until ${new Date(it.at + INBOX_LIFE).toLocaleDateString()}.`);
+    }
+  } catch (e) {}
+  setState(x, 'receiving', '');
+  try {
+    const key = await inboxKey(f, x.xid);
+    let tick = { t: performance.now(), b: x.done };
+    for (let fi = 0; fi < meta.length; fi++) {
+      const g = got[fi], size = meta[fi].size, n = chunksOf(size), parts = Math.ceil(n / INBOX_PP), name = x.xid + '-' + fi;
+      if (g.ok) continue;
+      await store.open(name, g.p > 0);
+      let state = g.p ? unb64u(g.st) : CHAIN0;
+      for (let p = g.p; p < parts; p++) {
+        if (x.state !== 'receiving') { await store.close(name).catch(() => {}); return; }
+        const r = await inboxTry(() => inboxApi('part', box, { method: 'GET', q: `&did=${x.xid}&fi=${fi}&p=${p}` }));
+        const c0 = p * INBOX_PP, c1 = Math.min(n, c0 + INBOX_PP);
+        const out = await inboxOpenPart(key, x.xid, fi, size, n, c0, c1, await r.arrayBuffer(), state);
+        if (x.state !== 'receiving') { await store.close(name).catch(() => {}); return; }
+        await store.write(name, c0 * CHUNK, out.plain.buffer);
+        await store.flush(name);
+        state = out.state; g.p = p + 1; g.st = b64u(state);
+        x.done += out.plain.byteLength;
+        await inboxSave('inboxIn', x.xid, entry);
+        const now = performance.now();
+        if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; }
+        render();
+      }
+      await store.close(name);
+      if (b64u(state) !== man.roots[fi]) throw new InboxError(`${meta[fi].name} failed its SHA-256 check, so it wasn't kept.`, 'fatal');
+      g.ok = true;
+      await inboxSave('inboxIn', x.xid, entry);
+    }
+    // What actually arrived (read from our own copy, not what the sender said)
+    try { const fl = await filesOf(x); for (let i = 0; i < fl.length; i++) x.meta[i].fmt = await sniff(fl[i]); } catch (e) {}
+    await rememberReceived(x);
+    await inboxSave('inboxIn', x.xid, null);
+    setState(x, 'done', 'Received and checked. It was waiting on Drop’s server, encrypted.');
+    await inboxDel(box, x.xid); // collected: the server copy goes now
+    signal(f, { t: 'collected', xid: x.xid });
+    buzz();
+    toast(`${nameOf(f)} left you ${meta.length === 1 ? meta[0].name : meta.length + ' files'}. Received and checked.`);
+    if (pref('autoSave', false) && !isIOS) { await sleep(500); await saveAll(x, false, true); }
+  } catch (e) {
+    if (x.state !== 'receiving') return;
+    if (e instanceof InboxError && e.kind === 'gone') return setState(x, 'cancelled', `${nameOf(f)} took it back, or it was more than 7 days old.`);
+    if (e instanceof InboxError && e.kind === 'fatal') return setState(x, 'failed', e.message); // inboxSettled deletes it everywhere
+    if (/quota|space/i.test(`${e && e.name} ${e && e.message}`)) return setState(x, 'lost', `This phone ran out of space for Drop. Free up space: it waits on Drop's server until ${new Date(it.at + INBOX_LIFE).toLocaleDateString()}.`);
+    setState(x, 'lost', 'Paused. Collecting continues when you’re online.');
+  }
 }
 
 // ---------------------------------------------------------------- one-time link or QR
@@ -3691,7 +4017,7 @@ async function start() {
   if (vault && vault.dirty) pushVault();
   collectMailbox();
   openLink(location.hash);
-  restoreQueue().catch(() => {});
+  inboxBoot().then(restoreQueue).then(inboxResume).catch(() => {}); // uploads to Drop's server carry on (send and forget)
   takeShared().catch(() => {});
 }
 // A Drop code or link opened from outside (the phone's camera, a chat): add the friend or get the files.
