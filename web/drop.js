@@ -3396,11 +3396,21 @@ function s2Homography(src, W, H) {
     for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; } }
   return b.map((v, i) => v / A[i][i]);
 }
+// The four corners in reading order, worked out from where they are, not the order they were
+// dragged in: crossing two handles (or a page found at an angle) would otherwise flip the page
+// into a mirror image. Clockwise around the middle, starting at the top-left one.
+function s2Order(pts) {
+  const cx = pts.reduce((a, p) => a + p.x, 0) / 4, cy = pts.reduce((a, p) => a + p.y, 0) / 4;
+  const cw = [...pts].sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx)); // clockwise on screen (y down)
+  const s = cw.reduce((k, p, i) => (p.x + p.y < cw[k].x + cw[k].y ? i : k), 0);
+  return [0, 1, 2, 3].map(i => cw[(s + i) % 4]);
+}
 function s2Straighten(c) {
-  const [tl, tr, br, bl] = c.pts, d = (a, e) => Math.hypot(a.x - e.x, a.y - e.y);
+  const pts = s2Order(c.pts);
+  const [tl, tr, br, bl] = pts, d = (a, e) => Math.hypot(a.x - e.x, a.y - e.y);
   let W = Math.max(d(tl, tr), d(bl, br)), H = Math.max(d(tl, bl), d(tr, br));
   const k = Math.min(1, 2200 / Math.max(W, H)); W = Math.max(16, Math.round(W * k)); H = Math.max(16, Math.round(H * k));
-  const h = s2Homography(c.pts, W, H);
+  const h = s2Homography(pts, W, H);
   const src = c.work.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.w, c.h).data, sw = c.w, sh = c.h;
   const out = new ImageData(W, H), o = out.data;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
