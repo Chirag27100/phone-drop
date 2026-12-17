@@ -2116,6 +2116,7 @@ const ICONS = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   scan: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M4 12h16"/>',
   rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  flip: '<path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7 3.5 17H9zM15 7l5.5 10H15z"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   alert: '<path d="M12 7.5v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>',
@@ -3215,9 +3216,17 @@ function edDraw() {
   g.drawImage(ed.cv, ox, oy, ed.cv.width * s, ed.cv.height * s);
 }
 window.addEventListener('resize', () => { if ($('editor').open) edDraw(); });
+// Mirror left to right. Front cameras show a mirrored preview but save the true image, so a
+// selfie can look "reversed": Flip turns it into what you saw.
+function edFlip(cv) {
+  const r = document.createElement('canvas'); r.width = cv.width; r.height = cv.height;
+  const g = r.getContext('2d'); g.translate(r.width, 0); g.scale(-1, 1); g.drawImage(cv, 0, 0);
+  return r;
+}
 document.querySelectorAll('#edTools button').forEach(b => b.addEventListener('click', () => {
   if (!ed) return;
   if (b.dataset.tool === 'rotate') { edPush(); ed.cv = s2Rot90(ed.cv); edDraw(); return; }
+  if (b.dataset.tool === 'flip') { edPush(); ed.cv = edFlip(ed.cv); edDraw(); return; } // a selfie back to how the preview showed it
   edTool(ed.tool === b.dataset.tool ? null : b.dataset.tool);
 }));
 document.querySelectorAll('#edColors button').forEach(b => { b.style.background = b.dataset.c; }); // set here: the page's CSP allows no inline styles
