@@ -422,6 +422,7 @@ async function collectMailbox() {
     const { items } = await r.json();
     for (const env of items || []) await onRelay(enc.encode(JSON.stringify(env))).catch(() => {});
   } catch (e) { /* offline, or an older site without the mailbox */ }
+  inboxCollect(); // and files friends left on Drop's server (send and forget)
 }
 setInterval(() => { if (!document.hidden) collectMailbox(); }, 5 * 60 * 1000);
 
@@ -535,6 +536,8 @@ async function onRelay(payload) {
     case 'cancel': { const x = xfers.get(msg.xid); if (x) { setState(x, 'cancelled'); closePc(x); dropFiles(x); } break; }
     case 'loc': gotLoc(f, msg); break;         // share my location (see that section)
     case 'locStop': gotLocStop(f, msg); break;
+    case 'inbox': inboxCollect(); break;                // send and forget: they left files on Drop's server
+    case 'collected': inboxCollected(f, msg); break;   // ...and we collected what they left
   }
   render();
 }
@@ -693,6 +696,7 @@ function setState(x, s, note = '') {
     if (x.queued) unqueue(x).catch(() => {});
     if (x.dir === 'in') partialDrop(x.xid).catch(() => {});
     if (x.temp) setTimeout(() => forgetTemp(x.fid), 4000);
+    if (x.viaInbox) inboxSettled(x, s).catch(() => {}); // send and forget: the server copy goes
   }
   if (s === 'waiting' && x.dir === 'out' && !x.queued && !x.temp) enqueue(x).catch(() => {}); // they're away: keep it until they're back
   render(); keepAwake();
@@ -784,6 +788,7 @@ async function startSend(f, fileList, extra = null) {
 // Redraw one transfer's card (its file list changed, not its state)
 function refreshCard(x) { const c = cards.get(x.xid); if (c) { c.key = ''; render(); } }
 async function sendOffer(x) {
+  if (x.viaInbox || inboxUpIds.has(x.xid)) return inboxUpload(x); // going via Drop's server instead (send and forget)
   const f = friends[x.fid];
   if (!f) return setState(x, 'failed', 'No longer a friend.');
   closePc(x);
@@ -1211,6 +1216,7 @@ async function restoreReceived() {
   await idb.set('partial', parts);
   const keep = new Set([...kept, ...parts].flatMap(r => r.meta.map((m, i) => r.xid + '-' + i)));
   for (const q of (await idb.get('queue')) || []) q.meta.forEach((m, i) => keep.add(qname(q.xid, i)));
+  for (const p of (await idb.get('inboxIn')) || []) p.meta.forEach((m, i) => keep.add(p.xid + '-' + i)); // half-collected (send and forget)
   for (const n of names) if (!keep.has(n) && !n.startsWith('.')) store.remove(n).catch(() => {});
   render();
   autoDelete().catch(() => {});
@@ -1359,7 +1365,7 @@ function renderPush() {
   const card = $('notify'), btn = $('notifyBtn'), text = $('notifyText');
   if (!card) return;
   // A dot on the settings button while notifications could be turned on but aren't
-  $('settingsBtn').classList.toggle('attn', pushSupported() && Notification.permission !== 'denied' && !(Notification.permission === 'granted' && myPush));
+  $('settingsBtn').classList.toggle('attn', pushSupported() && Notification.permission === 'default');
   card.hidden = false; btn.hidden = false;
   if (!pushSupported()) {
     if (isIOS && !standalone()) {
@@ -1574,6 +1580,7 @@ function card(x) {
   }
   if (x.dir === 'out' && (x.state === 'lost' || x.state === 'waiting')) btn('Try again', '', () => sendOffer(x));
   if (x.dir === 'out' && x.state === 'waiting' && (friends[x.fid] || {}).push) btn('Ping again', 'quiet', () => pingFor(x));
+  inboxCard(x, c, btn); // send and forget
   if (['connecting', 'waiting', 'sending', 'receiving', 'lost'].includes(x.state)) {
     btn('Cancel', 'quiet', () => { const fr = friends[x.fid]; if (fr) signal(fr, { t: 'cancel', xid: x.xid }); closePc(x); setState(x, 'cancelled'); dropFiles(x); });
   }
@@ -2118,6 +2125,7 @@ const ICONS = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   scan: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M4 12h16"/>',
   rotate: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  flip: '<path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7 3.5 17H9zM15 7l5.5 10H15z"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   alert: '<path d="M12 7.5v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>',
@@ -2258,8 +2266,12 @@ function renderForYou(fs) {
   const items = [];
   if (!backedUp()) items.push({ id: 'backup', icon: 'lock', round: 'accent', title: 'Turn on backup', sub: 'Save a passkey: Face ID or your fingerprint brings Drop and your friends back on any phone or browser.', cta: 'Turn on', fn: () => { openSettings(); setPage('setKey'); } });
   if (!fs.length) items.push({ id: 'add', icon: 'userplus', round: 'green', title: 'Add your first friend', sub: 'Show your code, or scan theirs. It takes ten seconds.', cta: 'Add', fn: openAdd });
-  if (pushSupported() && (Notification.permission === 'default' || (Notification.permission === 'granted' && !myPush)))
+  // Only while notifications are off: not yet allowed, or blocked. Once allowed, Home stays quiet
+  // (a push address that failed to register is explained in Settings → Notifications instead).
+  if (pushSupported() && Notification.permission === 'default')
     items.push({ id: 'notify', icon: 'bell', round: 'accent', title: 'Turn on notifications', sub: 'Get pinged when a friend sends you files, even with Drop closed.', cta: 'Turn on', fn: () => $('notifyBtn').click() });
+  else if (pushSupported() && Notification.permission === 'denied')
+    items.push({ id: 'notifyOff', icon: 'bell', round: 'accent', title: 'Notifications are off', sub: 'You won\u2019t be pinged when friends send files. Allow notifications for Drop in your phone or browser settings.', cta: 'How', fn: () => { openSettings(); setPage('setNotify'); } });
   if (!standalone()) items.push({ id: 'install', icon: 'phone', round: 'blue', title: 'Put Drop on your home screen',
     sub: isIOS ? 'Tap Share, then Add to Home Screen. It opens like an app and keeps your files safe.' : 'It opens like an app and keeps your friends and files safe.',
     cta: installEvt ? 'Install' : '', fn: installEvt ? async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; fySig = ''; renderHome(); } : null });
@@ -2478,6 +2490,325 @@ function renderWaiting() {
     c.append(r, t); box.append(c);
   }
   $('noIn').hidden = $('noIn').hidden || waitingFrom.size > 0;
+}
+
+// ---------------------------------------------------------------- send and forget (the inbox)
+// A friend's Drop is closed and you can't wait: "Send now" uploads the files to Drop's server
+// (/api/inbox), encrypted on this phone, and you can close Drop. Their Drop collects them the next
+// time it opens (or when the ping / our relay message arrives), checks every file exactly like a
+// live transfer, and deletes the server copy. The server deletes anything left after 7 days.
+//  - Keys: from the pair key (pairKeys, as fileKey does), one AES-256-GCM key per delivery, used
+//    with the same per-piece nonces (file, piece) and the same SHA-256 chain per file. The file
+//    names and sizes travel in a manifest under a second per-delivery key.
+//  - The box: a secret both phones derive for "sender → recipient". It is the only way to find,
+//    add to, read or delete deliveries on the server, which stores data under a hash of it.
+//  - Upload and download go in parts of INBOX_PP pieces (~2.9 MB; functions take ~6 MB at most).
+//    After each part a checkpoint (file, part, chain state) is written down, so closing Drop mid-way
+//    resumes from that part: the sender from its queued copy (enqueue), the receiver from what's on disk.
+// Hooks elsewhere: sendOffer (a delivery via the server never goes live), setState (cancel / fail),
+// card (the buttons), onRelay ('inbox', 'collected'), collectMailbox (collect too), restoreReceived
+// (keep half-collected files), start (resume uploads).
+const INBOX_PP = 48;                     // pieces per part
+const INBOX_MAX = 1024 * 1024 * 1024;    // per delivery (the server's limit, inbox.mjs)
+const INBOX_LIFE = 7 * 864e5;
+const inboxUpIds = new Set();            // deliveries being uploaded, from this visit or an earlier one
+let inboxCollecting = false;
+class InboxError extends Error { constructor(msg, kind = 'net') { super(msg); this.kind = kind; } } // net | fatal | gone
+const inboxAad = (xid, fi, ci, n) => enc.encode(`inbox|${xid}|${fi}|${ci}|${n}`);
+const inboxCt = (size, ci) => Math.min(size, (ci + 1) * CHUNK) - ci * CHUNK + 16; // bytes of one sealed piece
+const inboxWire = m => { const n = chunksOf(m.size); return m.size + 16 * n; };       // bytes of one file on the server
+
+// The box secret for from → to (both phones work out the same one) and the keys of one delivery
+const inboxBoxes = new Map();
+async function inboxBox(f, from, to) {
+  const id = `${from}>${to}|${f.pub}`;
+  if (inboxBoxes.has(id)) return inboxBoxes.get(id);
+  const k = await pairKeys(f.id, f.pub);
+  const h = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('pr-drop-inbox'), info: enc.encode(`pr-drop/inbox/box|${from}>${to}|` + [...k.salt].join(',')) },
+    k.hk, { name: 'HMAC', hash: 'SHA-256', length: 256 }, true, ['sign']);
+  const s = b64u(await crypto.subtle.exportKey('raw', h));
+  inboxBoxes.set(id, s);
+  return s;
+}
+async function inboxKey(f, xid, use = 'file') {
+  const k = await pairKeys(f.id, f.pub);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode(xid), info: enc.encode(`pr-drop/inbox/${use}/v1|` + [...k.salt].join(',')) },
+    k.hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+// Seal pieces c0..c1-1 of file fi (plain: their bytes), carrying the file's SHA-256 chain along
+async function inboxSealPart(key, xid, fi, n, c0, c1, plain, state) {
+  const ds = [], cts = [];
+  for (let ci = c0; ci < c1; ci++) {
+    const a = (ci - c0) * CHUNK, piece = new Uint8Array(plain, a, Math.min(plain.byteLength, a + CHUNK) - a);
+    ds.push(crypto.subtle.digest('SHA-256', piece));
+    cts.push(crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: inboxAad(xid, fi, ci, n) }, key, piece));
+  }
+  for (const d of ds) state = await chainFold(state, await d);
+  const parts = await Promise.all(cts), body = new Uint8Array(parts.reduce((a, p) => a + p.byteLength, 0));
+  let o = 0; for (const p of parts) { body.set(new Uint8Array(p), o); o += p.byteLength; }
+  return { body, state };
+}
+// ...and the other way: every piece must decrypt (right key, right place) or nothing is kept
+async function inboxOpenPart(key, xid, fi, size, n, c0, c1, data, state) {
+  const outs = []; let o = 0;
+  for (let ci = c0; ci < c1; ci++) {
+    const len = inboxCt(size, ci);
+    if (o + len > data.byteLength) throw new InboxError('A part from the server is the wrong size.', 'fatal');
+    outs.push(crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce(fi, ci), additionalData: inboxAad(xid, fi, ci, n) }, key, data.slice(o, o + len)));
+    o += len;
+  }
+  if (o !== data.byteLength) throw new InboxError('A part from the server is the wrong size.', 'fatal');
+  let plains;
+  try { plains = await Promise.all(outs); } catch (e) { throw new InboxError('A piece failed its security check, so collecting stopped.', 'fatal'); }
+  const plain = new Uint8Array(plains.reduce((a, p) => a + p.byteLength, 0));
+  o = 0;
+  for (const p of plains) { state = await chainStep(state, p); plain.set(new Uint8Array(p), o); o += p.byteLength; }
+  return { plain, state };
+}
+
+async function inboxApi(op, secret, { method = 'POST', q = '', body, raw = false } = {}) {
+  const headers = {};
+  if (secret) headers['x-drop-box'] = secret;
+  if (body !== undefined && !raw) headers['content-type'] = 'application/json';
+  return fetch(`/api/inbox?op=${op}${q}`, { method, headers, cache: 'no-store', body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
+}
+// A few tries with a pause in between; then it's "offline" and waits for the next chance
+async function inboxTry(fn) {
+  for (let t = 0; ; t++) {
+    let r = null;
+    try { r = await fn(); } catch (e) { /* no connection */ }
+    if (r && r.ok) return r;
+    if (r && r.status === 404) throw new InboxError('gone', 'gone');
+    if (r && r.status === 507) throw new InboxError("Drop's server has no room for more files from you to them right now (2 GB or 20 sends waiting).", 'fatal');
+    if (r && r.status >= 400 && r.status < 500) throw new InboxError(`Drop's server refused it (${r.status}).`, 'fatal');
+    if (t >= 3) throw new InboxError('No connection to Drop’s server.');
+    await sleep(1500 * 2 ** t);
+  }
+}
+const inboxDel = (box, xid) => inboxTry(() => inboxApi('del', box, { body: { did: xid } })).catch(() => {});
+
+// Checkpoints (IndexedDB 'inboxUp' for sending, 'inboxIn' for collecting), written one at a time
+let inboxSaving = Promise.resolve();
+function inboxSave(name, xid, entry) { // entry null: forget it
+  return (inboxSaving = inboxSaving.catch(() => {}).then(async () => {
+    const list = ((await idb.get(name)) || []).filter(e => e.xid !== xid);
+    if (entry) list.push(entry);
+    await idb.set(name, list.slice(-50));
+  }));
+}
+const inboxList = async name => { await inboxSaving.catch(() => {}); return (await idb.get(name)) || []; };
+
+// ---- sending: upload, then tell them
+async function inboxUpload(x) {
+  const f = friends[x.fid];
+  if (x.inboxBusy || x.dir !== 'out' || !f || f.temp || !x.files || ['done', 'declined', 'cancelled', 'failed'].includes(x.state)) return;
+  x.inboxBusy = true; x.viaInbox = true; inboxUpIds.add(x.xid);
+  closePc(x); clearTimeout(x.retryTimer); x.retryTimer = null;
+  let box = null;
+  try {
+    if (x.total > INBOX_MAX) throw new InboxError(`Too big to leave on Drop's server (${fmtSize(INBOX_MAX)} at most).`, 'fatal');
+    box = await inboxBox(f, me.id, f.id);
+    let up = (await inboxList('inboxUp')).find(u => u.xid === x.xid);
+    if (!up) { up = { xid: x.xid, fid: x.fid, fi: 0, p: 0, st: b64u(CHAIN0), roots: [], at: Date.now() }; await inboxSave('inboxUp', x.xid, up); }
+    if (!x.queued) await enqueue(x); // our own copy, so the upload carries on after Drop is closed
+    const key = await inboxKey(f, x.xid);
+    x.done = x.meta.slice(0, up.fi).reduce((a, m) => a + m.size, 0) + Math.min(up.p * INBOX_PP * CHUNK, (x.meta[up.fi] || { size: 0 }).size);
+    setState(x, 'sending', '');
+    let tick = { t: performance.now(), b: x.done };
+    for (let fi = up.fi; fi < x.files.length; fi++) {
+      const file = x.files[fi], n = chunksOf(file.size), parts = Math.ceil(n / INBOX_PP);
+      let state = fi === up.fi ? unb64u(up.st) : CHAIN0;
+      for (let p = fi === up.fi ? up.p : 0; p < parts; p++) {
+        if (x.state !== 'sending' || !x.viaInbox) { if (['cancelled', 'failed'].includes(x.state)) inboxDel(box, x.xid); return; } // cancelled meanwhile
+        const c0 = p * INBOX_PP, c1 = Math.min(n, c0 + INBOX_PP);
+        const plain = await file.slice(c0 * CHUNK, Math.min(file.size, c1 * CHUNK)).arrayBuffer();
+        const sealed = await inboxSealPart(key, x.xid, fi, n, c0, c1, plain, state);
+        await inboxTry(() => inboxApi('part', box, { method: 'PUT', q: `&did=${x.xid}&fi=${fi}&p=${p}`, body: sealed.body, raw: true }));
+        state = sealed.state;
+        x.done += plain.byteLength;
+        up = { ...up, fi, p: p + 1, st: b64u(state) };
+        if (p + 1 === parts) up = { ...up, fi: fi + 1, p: 0, st: b64u(CHAIN0), roots: [...up.roots.slice(0, fi), b64u(state)] };
+        await inboxSave('inboxUp', x.xid, up);
+        const now = performance.now();
+        if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; }
+        render();
+      }
+    }
+    if (x.state !== 'sending' || !x.viaInbox) return;
+    // Last, the manifest: names, sizes and each file's check. Until it's there the friend sees nothing.
+    const man = { v: 1, from: me.id, to: f.id, name: me.name, at: x.at, roots: up.roots,
+      files: x.meta.map(m => ({ name: m.name, size: m.size, type: m.type, fmt: m.fmt, ...(m.path ? { path: m.path } : {}) })) };
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`inbox|${x.xid}|manifest|${me.id}>${f.id}`) }, await inboxKey(f, x.xid, 'meta'), enc.encode(JSON.stringify(man)));
+    await inboxTry(() => inboxApi('commit', box, { body: { did: x.xid, meta: { n: b64u(iv), c: b64u(ct) } } }));
+    await inboxSave('inboxUp', x.xid, null); inboxUpIds.delete(x.xid);
+    x.done = x.total;
+    setState(x, 'done', `Uploaded, encrypted. ${nameOf(f)} gets it when they open Drop; you can close yours.`);
+    signal(f, { t: 'inbox' }); // their Drop is open after all: it collects now
+    if (f.push) ping(f.push, me.id, x.meta.length).then(r => { if (r.gone) { delete f.push; saveFriends(); } });
+  } catch (e) {
+    if (['done', 'declined', 'cancelled', 'failed'].includes(x.state)) return;
+    if (e instanceof InboxError && e.kind !== 'net') { // can't go via the server: back to waiting for them
+      x.viaInbox = false; inboxUpIds.delete(x.xid); x.inboxNo = e.kind === 'fatal' ? e.message : '';
+      await inboxSave('inboxUp', x.xid, null);
+      if (box) inboxDel(box, x.xid);
+      setState(x, 'waiting', `${e.kind === 'gone' ? 'The upload was lost on the server.' : e.message} It waits for ${nameOf(f)} to open Drop instead.`);
+    } else {
+      setState(x, 'waiting', `Upload paused (${(e && e.message) || 'no connection'}). It continues by itself when you're online.`);
+    }
+  } finally { x.inboxBusy = false; }
+}
+function inboxRetry() { for (const x of xfers.values()) if (x.dir === 'out' && x.viaInbox && x.state === 'waiting') inboxUpload(x); }
+// Uploads cut off when Drop closed: their files come back with the queue (restoreQueue), then carry on
+async function inboxBoot() { for (const u of await inboxList('inboxUp')) inboxUpIds.add(u.xid); }
+async function inboxResume() {
+  for (const u of await inboxList('inboxUp')) {
+    const x = xfers.get(u.xid), f = friends[u.fid];
+    if (x && x.dir === 'out') { inboxUpload(x); continue; }
+    inboxUpIds.delete(u.xid); await inboxSave('inboxUp', u.xid, null); // its files are gone: drop what was uploaded
+    if (f) inboxDel(await inboxBox(f, me.id, f.id), u.xid);
+  }
+}
+// Cancelled or failed (on either side): the server copy goes, and so does a half-collected one
+async function inboxSettled(x, s) {
+  if (s === 'done') return;
+  const f = friends[x.fid];
+  if (x.dir === 'out') { inboxUpIds.delete(x.xid); await inboxSave('inboxUp', x.xid, null); }
+  else { await inboxSave('inboxIn', x.xid, null); for (let i = 0; i < x.meta.length; i++) store.remove(x.xid + '-' + i).catch(() => {}); }
+  if (f) await inboxDel(await inboxBox(f, x.dir === 'out' ? me.id : f.id, x.dir === 'out' ? f.id : me.id), x.xid);
+}
+function inboxCollected(f, m) { // their Drop collected it and checked every file
+  const x = xfers.get(m.xid);
+  if (x && x.dir === 'out' && x.fid === f.id && x.viaInbox && x.state === 'done') setState(x, 'done', `${nameOf(f)} collected it. Delivered and checked.`);
+}
+// The transfer card: offer it, say where it is, take it back
+function inboxCard(x, c, btn) {
+  const f = friends[x.fid];
+  if (x.dir !== 'out' || !f || f.temp || f.near) return;
+  if (!x.viaInbox && ['waiting', 'lost'].includes(x.state) && x.files) {
+    if (x.total > INBOX_MAX) { c.append(el('div', 'x-hint', `Too big to leave on Drop's server (${fmtSize(INBOX_MAX)} at most), so it waits for ${nameOf(f)} here.`)); return; }
+    if (x.inboxNo) return; // the server said no already
+    btn('Send now', '', () => inboxUpload(x));
+    c.append(el('div', 'x-hint', `Send now and close Drop: ${nameOf(f)} gets it when they're back. Until then an encrypted copy waits on Drop's server, which can't read it, for 7 days at most.`));
+  } else if (x.viaInbox && x.state === 'done' && !/collected/.test(x.note)) {
+    btn('Take back', 'quiet', () => {
+      if (!confirm(`Take it back? ${nameOf(f)} won't get it.`)) return;
+      signal(f, { t: 'cancel', xid: x.xid });
+      setState(x, 'cancelled', "Taken back: deleted from Drop's server.");
+    });
+  } else if (x.viaInbox && ['sending', 'waiting'].includes(x.state)) {
+    c.append(el('div', 'x-hint', `Uploading an encrypted copy to Drop's server. If you close Drop, it carries on next time you open it.`));
+  }
+}
+window.addEventListener('online', () => { inboxRetry(); inboxCollect(); });
+setInterval(() => { if (navigator.onLine) inboxRetry(); }, 60000);
+
+// ---- receiving: collect what friends left for us
+async function inboxCollect() {
+  if (!me || inboxCollecting) return;
+  inboxCollecting = true;
+  try {
+    const fs = Object.values(friends).filter(f => f.confirmed && !f.temp && f.pub);
+    if (!fs.length) return;
+    const boxes = await Promise.all(fs.map(f => inboxBox(f, f.id, me.id)));
+    const r = await inboxApi('list', null, { body: { boxes } });
+    if (!r.ok) return;
+    const { items } = await r.json();
+    for (const it of (items || []).sort((a, b) => a.at - b.at)) {
+      const f = fs[it.b];
+      if (f && typeof it.did === 'string' && /^[A-Za-z0-9_-]{16}$/.test(it.did)) await inboxReceive(f, boxes[it.b], it).catch(() => {});
+    }
+  } catch (e) { /* offline, or a site without the inbox */ }
+  finally { inboxCollecting = false; }
+}
+async function inboxReceive(f, box, it) {
+  const old = xfers.get(it.did);
+  if (old && (old.dir !== 'in' || old.fid !== f.id)) return;
+  if (old && ['done', 'failed', 'cancelled'].includes(old.state)) return inboxDel(box, it.did); // collected (or refused) before: the delete didn't go through
+  if (old && old.state === 'receiving') return;
+  let man;
+  try {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(it.meta.n), additionalData: enc.encode(`inbox|${it.did}|manifest|${f.id}>${me.id}`) },
+      await inboxKey(f, it.did, 'meta'), unb64u(it.meta.c));
+    man = JSON.parse(dec.decode(pt));
+  } catch (e) { return inboxDel(box, it.did); } // not from them, or altered: never shown
+  if (!man || man.v !== 1 || man.from !== f.id || man.to !== me.id || !Array.isArray(man.files) || !man.files.length || man.files.length > 5000
+    || !Array.isArray(man.roots) || man.roots.length !== man.files.length) return inboxDel(box, it.did);
+  const meta = man.files.map(o => ({ name: cleanFile(o.name), size: Math.max(0, Math.floor(Number(o.size) || 0)), type: String(o.type || '').slice(0, 100),
+    fmt: String(o.fmt || '').slice(0, 40), ...(typeof o.path === 'string' && o.path ? { path: cleanPath(o.path) } : {}) }));
+  const total = meta.reduce((a, m) => a + m.size, 0);
+  if (meta.reduce((a, m) => a + inboxWire(m), 0) !== it.size) return inboxDel(box, it.did); // parts missing or extra
+  // Carry on from what's already on disk (Drop closed while collecting), file by file
+  const saved = (await inboxList('inboxIn')).find(e => e.xid === it.did);
+  const got = [];
+  for (let i = 0; i < meta.length; i++) {
+    let g = saved && saved.got && saved.got[i] ? { p: Math.max(0, saved.got[i].p | 0), st: saved.got[i].st, ok: !!saved.got[i].ok } : { p: 0, st: b64u(CHAIN0), ok: false };
+    if (g.p || g.ok) {
+      let size = -1;
+      try { size = (await store.file(it.did + '-' + i, 'x', '')).size; } catch (e) {}
+      if (size < (g.ok ? meta[i].size : Math.min(meta[i].size, g.p * INBOX_PP * CHUNK))) g = { p: 0, st: b64u(CHAIN0), ok: false };
+    }
+    got.push(g);
+  }
+  const done = got.reduce((a, g, i) => a + (g.ok ? meta[i].size : Math.min(meta[i].size, g.p * INBOX_PP * CHUNK)), 0);
+  const x = old || { xid: it.did, dir: 'in', fid: f.id, at: it.at, speed: 0, viaInbox: true };
+  Object.assign(x, { fromName: cleanName(man.name) || f.name, meta, total, done, note: '' });
+  xfers.set(x.xid, x);
+  const entry = { xid: x.xid, fid: f.id, meta, at: it.at, got };
+  await inboxSave('inboxIn', x.xid, entry);
+  // Will it fit? (the same check as a live offer)
+  try {
+    const e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    if (e && e.quota && e.quota - (e.usage || 0) < (total - done) * 1.05) {
+      return setState(x, 'lost', `Needs ${fmtSize(total)}; this browser lets Drop use about ${fmtSize(Math.max(0, e.quota - (e.usage || 0)))} here. Free up space: it waits on Drop's server until ${new Date(it.at + INBOX_LIFE).toLocaleDateString()}.`);
+    }
+  } catch (e) {}
+  setState(x, 'receiving', '');
+  try {
+    const key = await inboxKey(f, x.xid);
+    let tick = { t: performance.now(), b: x.done };
+    for (let fi = 0; fi < meta.length; fi++) {
+      const g = got[fi], size = meta[fi].size, n = chunksOf(size), parts = Math.ceil(n / INBOX_PP), name = x.xid + '-' + fi;
+      if (g.ok) continue;
+      await store.open(name, g.p > 0);
+      let state = g.p ? unb64u(g.st) : CHAIN0;
+      for (let p = g.p; p < parts; p++) {
+        if (x.state !== 'receiving') { await store.close(name).catch(() => {}); return; }
+        const r = await inboxTry(() => inboxApi('part', box, { method: 'GET', q: `&did=${x.xid}&fi=${fi}&p=${p}` }));
+        const c0 = p * INBOX_PP, c1 = Math.min(n, c0 + INBOX_PP);
+        const out = await inboxOpenPart(key, x.xid, fi, size, n, c0, c1, await r.arrayBuffer(), state);
+        if (x.state !== 'receiving') { await store.close(name).catch(() => {}); return; }
+        await store.write(name, c0 * CHUNK, out.plain.buffer);
+        await store.flush(name);
+        state = out.state; g.p = p + 1; g.st = b64u(state);
+        x.done += out.plain.byteLength;
+        await inboxSave('inboxIn', x.xid, entry);
+        const now = performance.now();
+        if (now - tick.t > 700) { x.speed = (x.done - tick.b) / ((now - tick.t) / 1000); tick = { t: now, b: x.done }; }
+        render();
+      }
+      await store.close(name);
+      if (b64u(state) !== man.roots[fi]) throw new InboxError(`${meta[fi].name} failed its SHA-256 check, so it wasn't kept.`, 'fatal');
+      g.ok = true;
+      await inboxSave('inboxIn', x.xid, entry);
+    }
+    // What actually arrived (read from our own copy, not what the sender said)
+    try { const fl = await filesOf(x); for (let i = 0; i < fl.length; i++) x.meta[i].fmt = await sniff(fl[i]); } catch (e) {}
+    await rememberReceived(x);
+    await inboxSave('inboxIn', x.xid, null);
+    setState(x, 'done', 'Received and checked. It was waiting on Drop’s server, encrypted.');
+    await inboxDel(box, x.xid); // collected: the server copy goes now
+    signal(f, { t: 'collected', xid: x.xid });
+    buzz();
+    toast(`${nameOf(f)} left you ${meta.length === 1 ? meta[0].name : meta.length + ' files'}. Received and checked.`);
+    if (pref('autoSave', false) && !isIOS) { await sleep(500); await saveAll(x, false, true); }
+  } catch (e) {
+    if (x.state !== 'receiving') return;
+    if (e instanceof InboxError && e.kind === 'gone') return setState(x, 'cancelled', `${nameOf(f)} took it back, or it was more than 7 days old.`);
+    if (e instanceof InboxError && e.kind === 'fatal') return setState(x, 'failed', e.message); // inboxSettled deletes it everywhere
+    if (/quota|space/i.test(`${e && e.name} ${e && e.message}`)) return setState(x, 'lost', `This phone ran out of space for Drop. Free up space: it waits on Drop's server until ${new Date(it.at + INBOX_LIFE).toLocaleDateString()}.`);
+    setState(x, 'lost', 'Paused. Collecting continues when you’re online.');
+  }
 }
 
 // ---------------------------------------------------------------- one-time link or QR
@@ -2900,9 +3231,17 @@ function edDraw() {
   g.drawImage(ed.cv, ox, oy, ed.cv.width * s, ed.cv.height * s);
 }
 window.addEventListener('resize', () => { if ($('editor').open) edDraw(); });
+// Mirror left to right. Front cameras show a mirrored preview but save the true image, so a
+// selfie can look "reversed": Flip turns it into what you saw.
+function edFlip(cv) {
+  const r = document.createElement('canvas'); r.width = cv.width; r.height = cv.height;
+  const g = r.getContext('2d'); g.translate(r.width, 0); g.scale(-1, 1); g.drawImage(cv, 0, 0);
+  return r;
+}
 document.querySelectorAll('#edTools button').forEach(b => b.addEventListener('click', () => {
   if (!ed) return;
   if (b.dataset.tool === 'rotate') { edPush(); ed.cv = s2Rot90(ed.cv); edDraw(); return; }
+  if (b.dataset.tool === 'flip') { edPush(); ed.cv = edFlip(ed.cv); edDraw(); return; } // a selfie back to how the preview showed it
   edTool(ed.tool === b.dataset.tool ? null : b.dataset.tool);
 }));
 document.querySelectorAll('#edColors button').forEach(b => { b.style.background = b.dataset.c; }); // set here: the page's CSP allows no inline styles
@@ -3081,11 +3420,21 @@ function s2Homography(src, W, H) {
     for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; b[r] -= f * b[c]; } }
   return b.map((v, i) => v / A[i][i]);
 }
+// The four corners in reading order, worked out from where they are, not the order they were
+// dragged in: crossing two handles (or a page found at an angle) would otherwise flip the page
+// into a mirror image. Clockwise around the middle, starting at the top-left one.
+function s2Order(pts) {
+  const cx = pts.reduce((a, p) => a + p.x, 0) / 4, cy = pts.reduce((a, p) => a + p.y, 0) / 4;
+  const cw = [...pts].sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx)); // clockwise on screen (y down)
+  const s = cw.reduce((k, p, i) => (p.x + p.y < cw[k].x + cw[k].y ? i : k), 0);
+  return [0, 1, 2, 3].map(i => cw[(s + i) % 4]);
+}
 function s2Straighten(c) {
-  const [tl, tr, br, bl] = c.pts, d = (a, e) => Math.hypot(a.x - e.x, a.y - e.y);
+  const pts = s2Order(c.pts);
+  const [tl, tr, br, bl] = pts, d = (a, e) => Math.hypot(a.x - e.x, a.y - e.y);
   let W = Math.max(d(tl, tr), d(bl, br)), H = Math.max(d(tl, bl), d(tr, br));
   const k = Math.min(1, 2200 / Math.max(W, H)); W = Math.max(16, Math.round(W * k)); H = Math.max(16, Math.round(H * k));
-  const h = s2Homography(c.pts, W, H);
+  const h = s2Homography(pts, W, H);
   const src = c.work.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.w, c.h).data, sw = c.w, sh = c.h;
   const out = new ImageData(W, H), o = out.data;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -3703,7 +4052,7 @@ async function start() {
   locResume(); // share my location: carry on after a reload, or wipe the note of one that ended
   collectMailbox();
   openLink(location.hash);
-  restoreQueue().catch(() => {});
+  inboxBoot().then(restoreQueue).then(inboxResume).catch(() => {}); // uploads to Drop's server carry on (send and forget)
   takeShared().catch(() => {});
 }
 // A Drop code or link opened from outside (the phone's camera, a chat): add the friend or get the files.
