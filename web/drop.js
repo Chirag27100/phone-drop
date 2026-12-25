@@ -496,6 +496,7 @@ async function onRelay(payload) {
   if (msg.queued !== undefined) noteQueued(f, msg.queued);
   if (Array.isArray(msg.asks)) for (const a of msg.asks.slice(-10)) gotAsk(f, a, true);
   if (Array.isArray(msg.reacts)) for (const r of msg.reacts.slice(-20)) gotReaction(f, r, true);
+  if (stored && msg.loc !== undefined) gotLocNote(f, msg.loc, msg.ts); // share my location (see that section)
   if (stored) return;
   switch (msg.t) {
     case 'get': { const s = shares.get(msg.token); if (s && !s.used && s.until > Date.now()) giveShare(s, f); break; }
@@ -525,12 +526,15 @@ async function onRelay(payload) {
     case 'here': signal(f, { t: 'hereAck', name: me.name }); retryWaiting(f.id); break;
     case 'hereAck': retryWaiting(f.id); break;
     case 'bye':
+      locEnd(f.id, true); // share my location: stop first
       delete friends[f.id]; await saveFriends(); toast(`${f.name} removed you as a friend.`); break;
     case 'offer': onOffer(f, msg); break;
     case 'answer': onAnswer(f, msg); break;
     case 'delivered': { const x = xfers.get(msg.xid); if (x && x.dir === 'out' && x.state !== 'done') { closePc(x); setState(x, 'done', 'Delivered and checked.'); } break; }
     case 'decline': { const x = xfers.get(msg.xid); if (x && x.dir === 'out') { setState(x, 'declined'); closePc(x); } break; }
     case 'cancel': { const x = xfers.get(msg.xid); if (x) { setState(x, 'cancelled'); closePc(x); dropFiles(x); } break; }
+    case 'loc': gotLoc(f, msg); break;         // share my location (see that section)
+    case 'locStop': gotLocStop(f, msg); break;
   }
   render();
 }
@@ -1460,7 +1464,10 @@ function render() {
     const del = el('button', 'del'); del.type = 'button'; del.append(icon('trash'), el('span', '', 'Remove'));
     ed.addEventListener('click', () => { closeRows(); openFriend(f); });
     del.addEventListener('click', () => { closeRows(); removeFriend(f); });
-    acts.append(ed, del);
+    const loc = el('button', 'loc'); loc.type = 'button'; loc.append(icon('pin'), el('span', '', 'Location')); // share my location
+    loc.disabled = !f.confirmed;
+    loc.addEventListener('click', () => { closeRows(); openLocSheet(f); });
+    acts.append(loc, ed, del);
     li.append(acts, inner);
     swipeRow(li, inner);
     list.append(li);
@@ -1585,6 +1592,7 @@ function card(x) {
 
 async function removeFriend(f) {
   if (!confirm(`Remove ${f.name}? You won't be able to send each other files until you add each other again.`)) return;
+  locEnd(f.id, true); // share my location: stop first
   await signal(f, { t: 'bye' });
   delete friends[f.id];
   keyCache.delete(f.id);
@@ -1803,6 +1811,7 @@ async function openFriend(f) {
   $('friendFav').checked = !!f.fav;
   $('friendMine').checked = !!f.mine;
   $('friendAsk').hidden = !f.confirmed || !!f.temp;
+  renderLocFriend(); // share my location
   $('friendCode').textContent = f.confirmed ? await safetyCode(f) : 'Available once they\u2019ve confirmed.';
   const sh = $('friendSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
 }
@@ -2238,6 +2247,7 @@ function renderHome() {
     }
   }
   renderForYou(fs);
+  renderLocCards(); // share my location: friends sharing with us
   const touch = matchMedia('(pointer: coarse)').matches;
   $('swipeHint').hidden = !(touch && fs.length && !pref('swiped', false));
 }
@@ -2437,6 +2447,7 @@ function noteFor(fid) {
   if (rs.length) out.reacts = rs.map(({ xid, r }) => ({ xid, r }));
   const as = Object.values(asksOut).filter(a => a.fid === fid && Date.now() - a.at < 3 * 864e5);
   if (as.length) out.asks = as.map(({ rid, text, at }) => ({ rid, text, at }));
+  out.loc = locNoteFor(fid); // share my location: the latest position while sharing, else null
   return out;
 }
 // A friend has files waiting for us: show it, and ping them once so their Drop sends them
@@ -3421,7 +3432,7 @@ $('viewer').addEventListener('keydown', e => {
 })();
 
 // ---- Swipe a friend row left: Edit / Remove
-const ROW_W = 160;
+const ROW_W = 240; // three swipe actions: Location, Edit, Remove
 function closeRows(except) {
   document.querySelectorAll('.friend.open').forEach(li => { if (li !== except) { li.classList.remove('open'); li.querySelector('.f-inner').style.transform = ''; } });
 }
@@ -3689,6 +3700,7 @@ async function start() {
   render();
   refreshPush().then(() => { announce(); leavePushAddress(); });
   if (vault && vault.dirty) pushVault();
+  locResume(); // share my location: carry on after a reload, or wipe the note of one that ended
   collectMailbox();
   openLink(location.hash);
   restoreQueue().catch(() => {});
@@ -3726,6 +3738,365 @@ window.addEventListener('hashchange', () => openLink(location.hash));
 // Installed Drop on Android/desktop: a scanned link opens in the Drop window that is already open
 // (manifest launch_handler: focus-existing), so the link arrives here instead of as a new page
 if ('launchQueue' in window) window.launchQueue.setConsumer(p => { if (p && p.targetURL) { const go = () => (me ? openLink(p.targetURL) : setTimeout(go, 500)); go(); } });
+// ================================================================ SHARE MY LOCATION (for a set time)
+// One person chooses a friend and shares their live position with them for 15 minutes, an hour or
+// 8 hours, and can stop at any moment. Only the person sharing can start it; nothing asks for it.
+// Everything goes through signal(), so it's encrypted for that friend alone. Messages:
+//   { t: 'loc', sid, until, lat?, lon?, acc?, at?, paused? }  a position ("started" before the first fix)
+//   { t: 'locStop', sid }                                    sharing ended (Stop, or time ran out)
+// A friend whose Drop is closed gets the latest position in our mailbox note (noteFor's `loc`: the
+// position while sharing, null otherwise), so they see it when they open Drop. Stopping rewrites the
+// note to null: nothing about location stays on any server once sharing ends.
+// Honest limit: a web page only gets positions while it's open and on screen. When Drop is hidden
+// we send the last known position marked "paused", and the friend's card says so.
+// Hooks elsewhere: onRelay (loc / locStop / note), noteFor (loc), openFriend, the friend row's
+// swipe actions, renderHome (cards), start (resume), plus #locBanner, #locSheet, #locCards in index.html.
+
+// -- the parts with no page in them (tools/test-location.mjs runs these in Node)
+// LOC-PURE-START
+var LOC = (() => {
+  const MIN = 60e3;
+  const DURATIONS = [15 * MIN, 60 * MIN, 8 * 60 * MIN];
+  const MAX_DUR = 8 * 60 * MIN;
+  const HEARTBEAT = 45e3;   // send at least this often while on screen (even standing still)
+  const MIN_GAP = 10e3;     // and never more often than this
+  const NOTE_GAP = 2 * MIN; // mailbox note for a friend who isn't online: at most this often
+  const SID = /^[A-Za-z0-9_-]{6,24}$/;
+  const num = v => typeof v === 'number' && Number.isFinite(v);
+  // Metres between two points (haversine)
+  function dist(a, b) {
+    const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * 6371e3 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  // Send this fix now? `sent` = { lat, lon, acc, sentAt } of the last one sent (or null)
+  function shouldSend(sent, fix, now) {
+    if (!fix) return false;
+    if (!sent || !num(sent.lat)) return true;
+    const gap = now - sent.sentAt;
+    if (gap >= HEARTBEAT) return true;
+    if (gap < MIN_GAP) return false;
+    if (dist(sent, fix) >= Math.max(25, Math.min(fix.acc || 0, 100))) return true; // moved meaningfully
+    return num(sent.acc) && num(fix.acc) && fix.acc < sent.acc / 2;              // or a much sharper fix
+  }
+  // What we send: a position rounded to ~10 cm, accuracy in whole metres
+  function payload(share, fix, paused) {
+    const m = { sid: share.sid, until: share.until };
+    if (fix) Object.assign(m, { lat: +fix.lat.toFixed(6), lon: +fix.lon.toFixed(6), acc: Math.round(Math.min(fix.acc || 0, 1e5)), at: fix.at });
+    if (paused) m.paused = true;
+    return m;
+  }
+  // A position from a friend, checked: returns a clean copy or null
+  function clean(m, now) {
+    if (!m || typeof m !== 'object' || typeof m.sid !== 'string' || !SID.test(m.sid)) return null;
+    if (!num(m.until) || m.until <= now || m.until > now + MAX_DUR + 10 * MIN) return null;
+    const out = { sid: m.sid, until: m.until, paused: m.paused === true };
+    if (m.lat !== undefined || m.lon !== undefined) {
+      if (!num(m.lat) || !num(m.lon) || Math.abs(m.lat) > 90 || Math.abs(m.lon) > 180) return null;
+      out.lat = m.lat; out.lon = m.lon;
+      out.acc = num(m.acc) && m.acc >= 0 ? Math.min(m.acc, 1e5) : null;
+      out.at = num(m.at) ? Math.min(m.at, now) : now;
+    }
+    return out;
+  }
+  // The viewer's card for one friend after a message: cur = what we show now (or null), m = cleaned
+  // message, ts = when they sent it. Returns the new state (or null: nothing to show).
+  function merge(cur, m, ts, now) {
+    if (cur && cur.until <= now) cur = null;
+    if (!m) return cur;
+    if (cur && ts < cur.ts) return cur; // older than what we have (the mailbox can lag)
+    const same = cur && cur.sid === m.sid;
+    const next = { ...m, ts, hidden: same ? cur.hidden : false };
+    if (!num(m.lat) && same && num(cur.lat)) Object.assign(next, { lat: cur.lat, lon: cur.lon, acc: cur.acc, at: cur.at });
+    return next;
+  }
+  // From a mailbox note: loc is a position, or null once they stopped
+  function fromNote(cur, loc, ts, now) {
+    if (loc === null) return cur && cur.ts <= ts ? null : (cur && cur.until > now ? cur : null);
+    return merge(cur, clean(loc, now), ts, now);
+  }
+  function stopped(cur, sid) { return cur && cur.sid === sid ? null : cur; }
+  // Normal links that open the Maps app (no map tiles in Drop: nothing loaded from a map server)
+  function mapsUrl(lat, lon, label, apple) {
+    const ll = `${lat.toFixed(6)},${lon.toFixed(6)}`;
+    return apple ? `https://maps.apple.com/?ll=${ll}&q=${encodeURIComponent(label || 'Location')}`
+      : `https://www.google.com/maps/search/?api=1&query=${ll}`;
+  }
+  function ago(ms) {
+    if (ms < 60e3) return 'just now';
+    const m = Math.floor(ms / 60e3);
+    if (m < 60) return `${m} min ago`;
+    const h = Math.floor(m / 60);
+    return m % 60 ? `${h} h ${m % 60} min ago` : `${h} h ago`;
+  }
+  function left(ms) {
+    const m = Math.max(1, Math.ceil(ms / 60e3));
+    if (m < 60) return `${m} min left`;
+    const h = Math.floor(m / 60);
+    return m % 60 ? `${h} h ${m % 60} min left` : `${h} h left`;
+  }
+  function accText(acc) {
+    if (!num(acc)) return '';
+    return acc < 1000 ? `within ${Math.max(1, Math.round(acc))} m` : `within ${(acc / 1000).toFixed(acc < 10e3 ? 1 : 0)} km`;
+  }
+  return { DURATIONS, MAX_DUR, HEARTBEAT, MIN_GAP, NOTE_GAP, dist, shouldSend, payload, clean, merge, fromNote, stopped, mapsUrl, ago, left, accText };
+})();
+// LOC-PURE-END
+
+ICONS.pin = '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>';
+document.querySelectorAll('[data-ic=pin]').forEach(i => { i.innerHTML = svgOf('pin'); });
+
+// -- sharing (this phone): fid -> { sid, until, sent, noteAt }
+var locShares = new Map();
+var locFix = null, locWatch = null, locTimer = null;
+const locKeep = () => setPref('locOut', [...locShares].map(([fid, s]) => ({ fid, sid: s.sid, until: s.until })));
+const locSharingWith = fid => locShares.has(fid);
+
+// What our mailbox note says about location (noteFor): the latest position while sharing, else null
+function locNoteFor(fid) {
+  const s = locShares && locShares.get(fid);
+  if (!s || s.until <= Date.now()) return null;
+  const f = friends[fid], w = pref('locWipe', []);
+  if (f && !w.some(o => o.id === fid)) setPref('locWipe', [...w, { id: fid, pub: f.pub }]); // to clear when we stop
+  return LOC.payload(s, locFix, document.hidden);
+}
+// Rewrite our mailbox note for one friend now (latest position, or null once we stopped). One at a
+// time per friend, so an older position can't land after the note that clears it.
+var locPosting = new Map(); // fid -> the last write, as a promise
+function locPostNote(f, keepalive = false) {
+  const run = (locPosting.get(f.id) || Promise.resolve()).then(async () => {
+    try {
+      const note = noteFor(f.id);
+      const env = await seal(f, { t: 'pushaddr', push: myPush, ...note });
+      const r = await fetch('/api/mailbox', { method: 'POST', keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: f.id, from: me.id, env }) });
+      leftFor = ''; // the note changed: leavePushAddress rewrites it next time anyway
+      if (r.ok && !note.loc) setPref('locWipe', pref('locWipe', []).filter(o => o.id !== f.id)); // cleared
+    } catch (e) {} // locWipeNotes tries again
+  });
+  locPosting.set(f.id, run);
+  return run;
+}
+// Notes that may still hold a position (kept across reloads, with the key in case the friend is
+// removed meanwhile): clear those we no longer share with, until the mailbox confirms it
+function locWipeNotes() {
+  if (!me) return;
+  for (const o of pref('locWipe', [])) if (!locShares.has(o.id)) locPostNote(friends[o.id] || o);
+}
+setInterval(locWipeNotes, 60000);
+window.addEventListener('online', locWipeNotes);
+async function locSend(fid, paused = false) {
+  const s = locShares.get(fid), f = friends[fid];
+  if (!s || !f) return;
+  const now = Date.now();
+  const sent = await signal(f, { t: 'loc', ...LOC.payload(s, locFix, paused) });
+  if (sent && locFix) s.sent = { ...locFix, sentAt: now };
+  // closed Drop on their side (or we're going away): leave it in the mailbox too
+  if (paused || !online(fid) || !sent) {
+    if (paused || now - (s.noteAt || 0) >= LOC.NOTE_GAP) { s.noteAt = now; locPostNote(f, paused); }
+  }
+}
+function locOnFix(p) {
+  if (!p || !p.coords) return;
+  locFix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Math.min(p.timestamp || Date.now(), Date.now()) };
+  const now = Date.now();
+  for (const [fid, s] of locShares) if (LOC.shouldSend(s.sent, locFix, now)) locSend(fid);
+  locBanner();
+}
+function locOnError(e) {
+  if (e && e.code === 1) { // permission taken away
+    toast('Location is turned off for Drop, so sharing stopped. Allow it in your browser settings to share again.');
+    for (const fid of [...locShares.keys()]) locEnd(fid, true);
+  }
+}
+const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 };
+function locWatchOn() {
+  if (locWatch !== null || !locShares.size || document.hidden || !navigator.geolocation) return;
+  locWatch = navigator.geolocation.watchPosition(locOnFix, locOnError, GEO_OPTS);
+  if (!locTimer) locTimer = setInterval(locTick, 15000);
+}
+function locWatchOff() {
+  if (locWatch !== null) { try { navigator.geolocation.clearWatch(locWatch); } catch (e) {} locWatch = null; }
+}
+// Every 15 s: end what ran out, keep sending while standing still, refresh the banner
+function locTick() {
+  const now = Date.now();
+  for (const [fid, s] of locShares) {
+    const f = friends[fid];
+    if (!f || !f.confirmed || f.temp) { locEnd(fid, true, true); continue; }
+    if (s.until <= now) { locEnd(fid, true); toast(`Stopped sharing your location with ${nameOf(f)}: time’s up.`); }
+  }
+  if (!locShares.size) return;
+  if (!document.hidden) {
+    if (!locFix || now - locFix.at > 40e3) navigator.geolocation.getCurrentPosition(locOnFix, () => {}, { ...GEO_OPTS, maximumAge: 30000 });
+    for (const [fid, s] of locShares) if (LOC.shouldSend(s.sent, locFix, now) || (!s.sent && !locFix && now - (s.startAt || 0) > 30e3)) locSend(fid);
+  }
+  locBanner();
+}
+// Start sharing with a friend (only from a tap: the browser asks for location permission now)
+function locStart(f, dur) {
+  if (!navigator.geolocation) { toast('This browser can’t share your location.'); return; }
+  if (!f || !f.confirmed || f.temp) return;
+  toast('Getting your location…');
+  const go = p => {
+    const now = Date.now();
+    const old = locShares.get(f.id);
+    locShares.set(f.id, { sid: old ? old.sid : rand(12), until: now + Math.min(dur, LOC.MAX_DUR), sent: null, noteAt: 0, startAt: now });
+    locKeep();
+    if (p) locOnFix(p); else locSend(f.id); // "started", position to follow
+    locWatchOn(); locBanner(); renderLocFriend();
+    toast(`${nameOf(f)} can see your location for ${LOC.left(Math.min(dur, LOC.MAX_DUR)).replace(' left', '')}. Keep Drop open.`);
+  };
+  navigator.geolocation.getCurrentPosition(go, e => {
+    if (e && e.code === 1) toast('Drop wasn’t allowed to use your location. Allow it in your browser’s settings for this site, then try again.');
+    else go(null); // no fix yet (indoors?): start anyway, the watch keeps trying
+  }, GEO_OPTS);
+}
+// Stop sharing with one friend: tell them, and wipe the position from our mailbox note
+function locEnd(fid, quiet = false, gone = false) {
+  const s = locShares.get(fid);
+  if (!s) return;
+  locShares.delete(fid); locKeep();
+  const f = friends[fid];
+  if (f && !gone) { // tell them (again until the relay takes it: it may still be connecting)
+    const stop = (n = 0) => signal(f, { t: 'locStop', sid: s.sid }).then(ok => { if (!ok && n < 40) setTimeout(() => stop(n + 1), 3000); }, () => {});
+    stop();
+  }
+  locWipeNotes();
+  if (!locShares.size) { locWatchOff(); clearInterval(locTimer); locTimer = null; locFix = null; }
+  if (!quiet && f) toast(`Stopped sharing your location with ${nameOf(f)}.`);
+  locBanner(); renderLocFriend();
+}
+// The banner at the top while sharing: who can see it, time left, Stop
+function locBanner() {
+  const b = $('locBanner');
+  if (!b) return;
+  const on = locShares.size > 0;
+  b.hidden = !on;
+  document.querySelector('.top')?.classList.toggle('loc-on', on);
+  if (!on) return;
+  const names = [...locShares.keys()].map(fid => nameOf(friends[fid]));
+  const who = names.length > 2 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(' and ');
+  const soonest = Math.min(...[...locShares.values()].map(s => s.until));
+  $('locBannerWho').textContent = `${who} can see your location`;
+  $('locBannerSub').textContent = `${LOC.left(soonest - Date.now())} · only while Drop is open on screen`
+    + (!locFix ? ' · finding you…' : '');
+}
+$('locBannerStop').addEventListener('click', () => {
+  const n = locShares.size;
+  for (const fid of [...locShares.keys()]) locEnd(fid, true);
+  if (n) toast('Stopped sharing your location.');
+});
+// Going away: browsers stop location for hidden pages, so say "paused" with the last position
+document.addEventListener('visibilitychange', () => {
+  if (!locShares.size) return;
+  if (document.hidden) { locWatchOff(); for (const fid of locShares.keys()) locSend(fid, true); return; }
+  locTick(); locWatchOn();
+  for (const s of locShares.values()) s.sent = null; // back on screen: the next fix goes out at once, unpaused
+  navigator.geolocation.getCurrentPosition(locOnFix, () => {}, { ...GEO_OPTS, maximumAge: 0 });
+});
+// After a reload: carry on with a share that hasn't run out; wipe the note of one that has
+function locResume() {
+  const now = Date.now();
+  for (const o of pref('locOut', [])) {
+    const f = friends[o.fid];
+    if (!f || !o || typeof o.sid !== 'string') continue;
+    if (o.until > now && f.confirmed && !f.temp) locShares.set(o.fid, { sid: o.sid, until: Math.min(o.until, now + LOC.MAX_DUR), sent: null, noteAt: 0, startAt: now });
+  }
+  locKeep(); locWipeNotes();
+  if (!locShares.size) return;
+  locWatchOn(); locBanner();
+  setTimeout(() => { for (const fid of locShares.keys()) locSend(fid); }, 3000); // once the relay is up
+}
+
+// -- the friend sheet and the friend row: "Share my location" (or Stop)
+function renderLocFriend() {
+  const b = $('friendLoc'), f = editing && friends[editing.id];
+  if (!b) return;
+  b.hidden = !f || !f.confirmed || !!f.temp || !navigator.geolocation;
+  if (!f) return;
+  const s = locShares.get(f.id);
+  $('friendLocText').textContent = s ? `Stop sharing my location (${LOC.left(s.until - Date.now())})` : 'Share my location';
+  b.classList.toggle('danger', !!s);
+}
+$('friendLoc').addEventListener('click', () => {
+  const f = editing && friends[editing.id];
+  if (!f) return;
+  if (locShares.has(f.id)) locEnd(f.id); else openLocSheet(f);
+});
+var locFor = null;
+function openLocSheet(f) {
+  if (!f || !f.confirmed || f.temp) return;
+  if (locShares.has(f.id)) { if (confirm(`Stop sharing your location with ${nameOf(f)}?`)) locEnd(f.id); return; }
+  locFor = f.id;
+  $('locWho').textContent = `${nameOf(f)} will see where you are on a map, until the time runs out or you tap Stop. Nobody else can: it's encrypted for them alone.`;
+  $('locLimit').textContent = isIOS
+    ? 'Keep Drop open and on screen. iPhone stops a web page from using location when you switch apps or lock the phone: sharing pauses, and they see your last known location until you come back.'
+    : 'Keep Drop open and on screen. A web page can only use location while it’s showing: if you switch apps or lock the phone, sharing pauses and they see your last known location until you come back.';
+  const sh = $('locSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+}
+document.querySelectorAll('#locSheet [data-loc-min]').forEach(b => b.addEventListener('click', () => {
+  const f = friends[locFor];
+  $('locSheet').close();
+  if ($('friendSheet').open) $('friendSheet').close();
+  if (f) locStart(f, Number(b.dataset.locMin) * 60e3);
+}));
+$('locClose').addEventListener('click', () => $('locSheet').close());
+
+// -- watching (a friend shares with us): fid -> { sid, until, lat, lon, acc, at, paused, ts, hidden }
+var locIn = {};
+(() => { const now = Date.now(); for (const [fid, s] of Object.entries(pref('locIn', {}) || {})) if (s && s.until > now) locIn[fid] = s; })();
+function locSet(fid, next) {
+  const had = locIn[fid];
+  if (next) locIn[fid] = next; else delete locIn[fid];
+  setPref('locIn', locIn); // on this phone only, and gone once sharing ends
+  if (next && (!had || had.sid !== next.sid) && !next.hidden) { const f = friends[fid]; if (f) { toast(`${nameOf(f)} is sharing their location with you.`); buzz(); } }
+  renderLocCards();
+}
+function gotLoc(f, msg) { locSet(f.id, LOC.merge(locIn[f.id] || null, LOC.clean(msg, Date.now()), msg.ts || Date.now(), Date.now())); }
+function gotLocStop(f, msg) {
+  const cur = locIn[f.id];
+  if (cur && cur.sid === msg.sid) { locSet(f.id, null); toast(`${nameOf(f)} stopped sharing their location.`); }
+}
+function gotLocNote(f, loc, ts) {
+  if (loc !== null && (typeof loc !== 'object')) return;
+  const cur = locIn[f.id] || null, next = LOC.fromNote(cur, loc, ts || 0, Date.now());
+  if (next !== cur) locSet(f.id, next);
+}
+// Home: one card per friend sharing with us
+var locSig = '';
+function renderLocCards() {
+  const box = $('locCards');
+  if (!box || !locIn) return; // (render can run before this section has)
+  const now = Date.now();
+  for (const fid of Object.keys(locIn)) if (locIn[fid].until <= now || !friends[fid]) { delete locIn[fid]; setPref('locIn', locIn); }
+  const show = Object.entries(locIn).filter(([, s]) => !s.hidden);
+  const sig = JSON.stringify(show.map(([fid, s]) => [fid, nameOf(friends[fid]), s.lat, s.lon, s.acc, s.paused, s.at && LOC.ago(now - s.at), LOC.left(s.until - now)]));
+  if (sig === locSig) return;
+  locSig = sig; box.textContent = '';
+  box.hidden = !show.length;
+  for (const [fid, s] of show) {
+    const f = friends[fid];
+    const c = el('div', 'card loccard' + (s.paused ? ' paused' : ''));
+    const head = el('div', 'lc-head');
+    const t = el('div', 'lc-title');
+    t.append(el('b', '', `${nameOf(f)} is sharing their location`), el('small', '', `${LOC.left(s.until - now)} · until ${new Date(s.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
+    const x = el('button', 'fy-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Hide');
+    x.addEventListener('click', () => { locSet(fid, { ...locIn[fid], hidden: true }); toast('Hidden. It comes back if they share again.'); });
+    head.append(avatarOf(f), t, x);
+    c.append(head);
+    const has = typeof s.lat === 'number';
+    c.append(el('p', 'lc-where', has ? [`Updated ${LOC.ago(now - s.at)}`, LOC.accText(s.acc)].filter(Boolean).join(' · ') : 'Waiting for their first position…'));
+    if (s.paused) c.append(el('p', 'lc-note', 'Sharing paused: their Drop isn’t on screen. This is the last place it saw them.'));
+    if (has) {
+      const a = el('a', 'btn lc-map'); a.href = LOC.mapsUrl(s.lat, s.lon, nameOf(f), isIOS); a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.append(icon('pin'), el('span', '', 'Open in Maps'));
+      c.append(a);
+    }
+    box.append(c);
+  }
+}
+// ================================================================ end of SHARE MY LOCATION
+
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();
 window.__drop = { xfers, friends: () => friends, me: () => me, send: (fid, files) => startSend(friends[fid], files), inviteUrl: () => (invite ? inviteUrl() : null), newLink, requests, setPush: p => { myPush = validPush(p); renderPush(); leavePushAddress(true); }, collectMailbox,

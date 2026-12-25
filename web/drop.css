@@ -603,3 +603,32 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 
 /* Settings: Share Drop */
 .app-url { font-weight:600; color:var(--ink); word-break:break-all; margin-top:-6px; }
+
+/* ---------------------------------------------------------------- share my location */
+.top.loc-on { flex-wrap:wrap; }
+.loc-banner { order:3; flex:1 0 100%; display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:var(--r-md);
+  background:var(--ok-soft); box-shadow:inset 0 0 0 1.5px var(--ok); }
+.loc-banner[hidden] { display:none; }
+.loc-banner .round { width:36px; height:36px; flex:none; background:var(--ok); color:#fff; }
+.loc-banner .round .ic { width:20px; height:20px; }
+.loc-banner .row-text { flex:1; min-width:0; }
+.loc-banner b { display:block; font-size:14.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.loc-banner small { display:block; color:var(--muted); font-size:12.5px; }
+.loc-banner .btn { flex:none; background:var(--bad); color:#fff; }
+.loc-cards { display:grid; gap:14px; }
+.loc-cards[hidden] { display:none; }
+.loccard { display:grid; gap:10px; padding:18px; box-shadow:inset 0 0 0 1.5px var(--ok), var(--shadow); }
+.loccard.paused { box-shadow:inset 0 0 0 1.5px var(--faint), var(--shadow); }
+.lc-head { display:flex; align-items:center; gap:12px; }
+.lc-title { flex:1; min-width:0; }
+.lc-title b { display:block; font-size:16px; font-weight:650; }
+.lc-title small { display:block; color:var(--muted); font-size:13px; }
+.lc-where { font-size:14px; }
+.lc-note { color:var(--muted); font-size:13px; line-height:1.4; }
+.lc-map { justify-self:start; height:42px; text-decoration:none; }
+.lc-map .ic { width:18px; height:18px; }
+.f-actions .loc { background:var(--ok); }
+.f-actions .loc:disabled { opacity:.4; }
+#friendLoc.danger { color:var(--bad); }
+.loc-durs { grid-template-columns:repeat(3, 1fr); margin-top:6px; }
+.loc-durs .btn { padding:0 8px; }

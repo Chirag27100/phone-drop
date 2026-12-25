@@ -13,6 +13,11 @@ end-to-end encrypted. A web app (install it to the Home Screen / as an app); no 
 - **Both devices need Drop open** during a transfer. With notifications on, a friend is pinged when you send and
   their Drop is closed, and when a transfer pauses because one of you left Drop.
 - **Fastest when together:** Personal Hotspot on one phone, the other joins it (no mobile data used).
+- **Share my location:** swipe a friend (or open them), *Share my location*, and pick 15 minutes, 1 hour or 8 hours.
+  Only that friend sees it (an *Open in Maps* card on their Home), encrypted, until the time runs out or you tap Stop
+  in the bar at the top. A web page can only send it while Drop is open on screen: when you leave, they see your last
+  known location marked as paused. If their Drop is closed, the latest position waits in your encrypted mailbox note,
+  cleared when sharing ends (or, if Drop was closed by then, the next time you open it). No map is loaded inside Drop.
 
 ## Security
 Each device has its own ECDH P-256 key pair (the private key can't leave the browser). Only paired friends can reach
@@ -35,3 +40,4 @@ Netlify publishes `web/`; `netlify/functions/` adds:
 | `web/sw.js` | Offline, install, notifications, streamed saving, Share → Drop |
 | `netlify/functions/` | `ping.mjs` (push), `mailbox.mjs` (encrypted push-address exchange), `turn.mjs` (relay credentials) |
 | `tools/` | One-time key setup scripts |
+| `tools/test-location.mjs` | Checks the share-my-location timing and message rules (`node tools/test-location.mjs`) |

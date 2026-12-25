@@ -26,6 +26,12 @@
     <span class="status" id="statusPill"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
     <button class="me-btn gear" id="settingsBtn" aria-label="You and settings" title="You and settings"><span id="meInitial">·</span></button>
   </div>
+  <!-- Share my location: always on screen while this phone shares it -->
+  <div class="loc-banner" id="locBanner" role="status" hidden>
+    <span class="round"><i class="ic" data-ic="pin"></i></span>
+    <span class="row-text"><b id="locBannerWho"></b><small id="locBannerSub"></small></span>
+    <button class="btn small" id="locBannerStop" type="button">Stop</button>
+  </div>
 </header>
 
 <main class="wrap">
@@ -89,6 +95,9 @@
         <i class="ic chev" data-ic="chev"></i>
       </button>
 
+      <!-- Friends sharing their location with us (share my location) -->
+      <div class="loc-cards" id="locCards" hidden></div>
+
       <!-- People with Drop open on the same Wi-Fi (not friends) -->
       <div class="card nearcard" id="nearCard" hidden>
         <div class="near-head"><p class="label">Nearby</p><button class="near-refresh" id="nearRefresh" type="button" aria-label="Refresh nearby"><i class="ic" data-ic="refresh"></i></button></div>
@@ -107,7 +116,7 @@
       </div>
       <ul class="card list friends" id="friends"></ul>
       <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
-      <p class="hint swipe-hint" id="swipeHint" hidden>Swipe a friend to the left to edit or remove them.</p>
+      <p class="hint swipe-hint" id="swipeHint" hidden>Swipe a friend to the left to share your location, edit or remove them.</p>
       </div>
       <div class="col col-b">
       <!-- Things for you: one at a time, each can be dismissed -->
@@ -444,6 +453,7 @@
       <div class="lrow"><span class="round"><i class="ic" data-ic="wifi"></i></span><span class="row-text"><b>Next to each other?</b><small>Turn on Personal Hotspot on one phone and join it on the other: fastest, and it uses no mobile data. Far apart, any internet connection works.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="folder"></i></span><span class="row-text"><b>Folders</b><small>On iPhone, zip it first in the Files app (long-press → Compress), then send the zip. On a laptop, drag the folder onto Drop.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="shield"></i></span><span class="row-text"><b>Private</b><small>Files go straight from phone to phone, encrypted, and are checked on arrival. Nothing is stored on a server.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share my location</b><small>Swipe a friend (or open them) and choose 15 minutes, 1 hour or 8 hours. Only they see it, encrypted, until the time runs out or you tap Stop. It only updates while Drop is open on screen; they see when it's paused.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="qr"></i></span><span class="row-text"><b>Safety code</b><small>Tap a friend's avatar and compare the code with theirs. The same numbers mean nobody got between you when you paired.</small></span></div>
     </div>
   </div>
@@ -526,6 +536,23 @@
   </div>
 </dialog>
 
+<!-- Share my location with one friend, for a set time -->
+<dialog class="sheet" id="locSheet" aria-labelledby="locTitle">
+  <div class="sheet-head">
+    <h2 id="locTitle">Share my location</h2>
+    <button class="iconbtn" id="locClose" aria-label="Close">×</button>
+  </div>
+  <p class="hint" id="locWho"></p>
+  <p class="label">For how long</p>
+  <div class="sheet-actions loc-durs">
+    <button class="btn quiet" data-loc-min="15" type="button">15 minutes</button>
+    <button class="btn" data-loc-min="60" type="button">1 hour</button>
+    <button class="btn quiet" data-loc-min="480" type="button">8 hours</button>
+  </div>
+  <p class="hint">Your browser then asks to let Drop use your location. That's only so Drop can read where you are and send it, encrypted, to them. You can stop at any time from the bar at the top.</p>
+  <p class="hint"><b id="locLimit"></b></p>
+</dialog>
+
 <!-- A friend: nickname, emoji, colour, safety code -->
 <dialog class="sheet" id="friendSheet" aria-labelledby="friendTitle">
   <div class="sheet-head">
@@ -539,6 +566,7 @@
   <p class="label">Colour</p>
   <div class="picks" id="friendColor"></div>
   <button class="btn quiet ask-btn" id="friendAsk" type="button"><i class="ic" data-ic="down"></i>Ask for files</button>
+  <button class="btn quiet ask-btn" id="friendLoc" type="button" hidden><i class="ic" data-ic="pin"></i><span id="friendLocText">Share my location</span></button>
   <label class="lrow fav-row">
     <span class="round"><i class="ic" data-ic="phone"></i></span>
     <span class="row-text"><b>One of my devices</b><small>Shows as Me, and files from it come in without asking</small></span>
