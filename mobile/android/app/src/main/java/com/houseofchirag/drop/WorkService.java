@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 
@@ -29,8 +30,10 @@ public final class WorkService extends Service {
     NotificationChannel ch = new NotificationChannel("work", "Sending and receiving", NotificationManager.IMPORTANCE_LOW);
     c.getSystemService(NotificationManager.class).createNotificationChannel(ch);
     PendingIntent open = PendingIntent.getActivity(c, 3, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
-    return new Notification.Builder(c, "work").setSmallIcon(R.drawable.mark).setContentTitle(text.isEmpty() ? "Moving files" : text).setContentText("Keeps going when you leave Drop. Tap to open.")
-      .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setCategory(Notification.CATEGORY_PROGRESS).build();
+    Notification.Builder b = new Notification.Builder(c, "work").setSmallIcon(R.drawable.mark).setContentTitle(text.isEmpty() ? "Moving files" : text).setContentText("Keeps going when you leave Drop. Tap to open.")
+      .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).setCategory(Notification.CATEGORY_PROGRESS);
+    if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE); // or Android waits 10 seconds
+    return b.build();
   }
 
   @Override public int onStartCommand(Intent i, int f, int id) {

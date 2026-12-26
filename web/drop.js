@@ -977,6 +977,8 @@ async function appUpdate() {
   let v = 0;
   try { v = Number((await (await fetch('/android.json', { cache: 'no-store' })).json()).version) || 0; } catch (e) { return; }
   if (v <= here || Date.now() - pref('appAsked', 0) < 24 * 3600e3 || document.querySelector('dialog[open]')) return;
+  if (here === 1) $('appText').textContent = 'The new Drop app runs by itself, without Chrome. ' + (backedUp() ? 'After updating, tap \u201cI already use Drop\u201d and pick your passkey: your friends come with you.'
+    : 'First turn on backup in Settings here, or your friends won\u2019t come with you. Then update.') + ' Save any received files you want to keep before you do.';
   const d = $('appSheet'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
 }
 for (const id of ['appLater', 'appClose', 'appUpdate']) $(id).addEventListener('click', () => {

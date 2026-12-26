@@ -135,6 +135,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: release-screens, path: 'shot-*.png' }
+  # A new app version (appVersion in build.gradle): put where drop.houseofchirag.com/app downloads it from.
+  # Then raise web/android.json to the same number, and the apps out there offer it.
+  publish:
+    needs: release-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write }
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: drop-android-release }
+      - run: |
+          v=$(sed -n 's/^def appVersion = //p' mobile/android/app/build.gradle)
+          gh release view "app-v$v" > /dev/null 2>&1 && { echo "version $v is already out"; exit 0; }
+          gh release create "app-v$v" Drop.apk --target "$GITHUB_SHA" --latest --title "Drop for Android $v" --notes "Install it from https://drop.houseofchirag.com/app"
   ios:
     runs-on: macos-15
     timeout-minutes: 30
