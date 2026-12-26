@@ -1,0 +1,27 @@
+name: Diagnose
+on: { push: { branches: ['claude/share-location-b779ac'], paths: ['.github/workflows/diag.yml'] } }
+permissions: { contents: read, actions: read }
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { wait: [25, 26, 120, 121] } }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: drop-android-release, run-id: 51925423748, github-token: '${{ github.token }}' }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          cat > look.sh <<'X'
+          adb install Drop.apk; adb shell settings put global hide_error_dialogs 1; sleep $1; echo "load $(adb shell cat /proc/loadavg)"; adb logcat -c
+          adb shell am start -W -n com.houseofchirag.drop/.MainActivity
+          for i in 1 2 3 4 5 6; do sleep 5; echo "T$i $(adb shell dumpsys activity activities | grep -m1 ResumedActivity)"; done
+          adb exec-out screencap -p > shot-1.png
+          echo LOGS; adb logcat -d | grep -iE "ActivityTaskManager|ActivityManager|houseofchirag|chromium|AndroidRuntime|am_|HOME" | grep -v "gms" | cut -c1-330 | head -90
+          echo EVENTS; adb logcat -d -b events | grep -E "wm_|am_(proc|crash|anr|kill)" | grep -iE "drop|launcher" | cut -c1-260 | head -50
+          adb shell am start -W -n com.houseofchirag.drop/.MainActivity; sleep 15; echo "AGAIN $(adb shell dumpsys activity activities | grep -m1 ResumedActivity)"; adb exec-out screencap -p > shot-2.png
+          adb shell pm get-app-links com.houseofchirag.drop
+          X
+      - uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: 34, target: google_apis, arch: x86_64, cores: 4, ram-size: 4096M, profile: pixel_6, emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim', script: 'bash look.sh ${{ matrix.wait }}' }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'look-${{ matrix.wait }}', path: 'shot-*.png' }
