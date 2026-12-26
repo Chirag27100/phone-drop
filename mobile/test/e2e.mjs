@@ -11,7 +11,7 @@ const { locKeyBits, locOnly } = new Function('crypto', 'TextEncoder', pure + '; 
 const ctx = vm.createContext({ WebSocket, TextEncoder, TextDecoder, setTimeout, clearTimeout, setInterval, clearInterval, Uint8Array, Math, Date, console, ArrayBuffer, DataView });
 ctx.window = ctx.self = ctx.globalThis = ctx; vm.runInContext(fs.readFileSync(new URL('../../web/vendor/mqtt-lite-1.0.js', import.meta.url), 'utf8'), ctx);
 const b64u = b => Buffer.from(b).toString('base64url'), rand = n => b64u(wc.getRandomValues(new Uint8Array(n)));
-const sh = (c, ...a) => { try { return execFileSync(c, a, { encoding: 'utf8', timeout: 40000, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return String(e.stdout || '') + String(e.stderr || ''); } };
+const sh = (c, ...a) => { try { return execFileSync(c, a, { encoding: 'utf8', timeout: droid ? 40000 : 180000, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { console.log('     (' + [c, ...a].join(' ').slice(0, 90) + ': ' + (e.code || e.status) + ' ' + String(e.stderr || '').slice(0, 300) + ')'); return String(e.stdout || ''); } };
 const adb = (...a) => sh('adb', ...a), sim = (...a) => sh('xcrun', 'simctl', ...a), APP = 'com.houseofchirag.drop';
 
 const me = rand(12), friend = rand(12);
@@ -42,12 +42,12 @@ const fixes = []; const go = () => { step++; const la = home.lat + step * 0.0002
 if (droid) { go(); walk = setInterval(go, 2000); } else sim('location', 'booted', 'start', '--speed=12', '--interval=1', `${home.lat},${home.lon}`, `${home.lat + 0.2},${home.lon}`);
 
 try {
-  const s1 = share(15 * 60e3), l1 = link({ a: 'start', s: 'not-the-secret', shares: [s1] });
+  const s1 = share(droid ? 15 * 60e3 : 150e3), l1 = link({ a: 'start', s: 'not-the-secret', shares: [s1] });
   if (droid) {
     view(l1); await W(6000);
     assert.equal(got.length, 0, 'nothing may be sent before it is confirmed'); assert.equal(running(), false);
     shot('confirm'); await tap('Share'); console.log('ok   a link without our secret waits for a yes');
-  } else { process.env.SIMCTL_CHILD_DROP_TEST_LINK = l1; process.env.SIMCTL_CHILD_DROP_TEST_SITE = 'http://127.0.0.1:8772'; console.log(sim('launch', 'booted', APP)); }
+  } else { process.env.SIMCTL_CHILD_DROP_TEST_LINK = l1; process.env.SIMCTL_CHILD_DROP_TEST_SITE = 'http://127.0.0.1:8772'; sim('launch', 'booted', 'com.apple.Preferences'); await W(3000); console.log('    ', sim('launch', 'booted', APP).trim()); }
   await until('the first position', () => got.some(m => typeof m.lat === 'number'), 60000);
   console.log('ok   the friend gets the first position');
   await W(3000); shot('sharing');
@@ -65,13 +65,15 @@ try {
   console.log('ok   it keeps following with the app closed, and leaves a note for a friend who is offline');
 
   if (droid) adb('shell', 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard');
-  view(link({ a: 'stop', sids: ['someone-else'] })); await W(3000); assert.ok(!got.some(x => x.t === 'locStop'), 'a wrong id stops nothing');
-  view(link({ a: 'stop', sids: [s1.sid] }));
+  if (droid) {
+    view(link({ a: 'stop', sids: ['someone-else'] })); await W(3000); assert.ok(!got.some(x => x.t === 'locStop'), 'a wrong id stops nothing');
+    view(link({ a: 'stop', sids: [s1.sid] }));
+  } else { assert.ok(!got.some(x => x.t === 'locStop')); await W(Math.max(0, s1.until - Date.now())); } // (iOS asks "Open in Drop?", which a script can't tap: the time runs out instead, still in the background)
   await until('the goodbye', () => got.some(x => x.t === 'locStop' && x.sid === s1.sid), 20000);
   await until('the note being cleared', () => notes.at(-1).loc === null, 15000);
   await W(6000); const n = got.length; await W(12000); assert.equal(got.length, n, 'nothing after Stop');
   if (droid) assert.equal(running(), false);
-  console.log('ok   Stop ends it, tells the friend and clears the note');
+  console.log(`ok   ${droid ? 'Stop' : 'the time running out'} ends it, tells the friend and clears the note`);
 
   if (droid) { // the time running out, with nobody touching anything; and Stop on the notification
     const s2 = share(40e3); view(link({ a: 'start', shares: [s2] })); await tap('Share');
@@ -90,6 +92,11 @@ try {
 } catch (e) {
   console.log('FAILED:', e.message, '\nreceived:', got.length, JSON.stringify(got.slice(-3)), 'notes:', JSON.stringify(notes.slice(-2)));
   try { shot('failed'); } catch (x) {}
-  if (droid) console.log(adb('logcat', '-d', '-t', '150', 'AndroidRuntime:E', 'ActivityManager:W', 'ActivityTaskManager:I', '*:S'));
+  if (droid) console.log(adb('logcat', '-d', '-b', 'crash').slice(-5000));
+  else {
+    const dir = process.env.HOME + '/Library/Logs/DiagnosticReports';
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.startsWith('Drop')) : []) console.log('CRASH', f, fs.readFileSync(dir + '/' + f, 'utf8').slice(0, 6000));
+    console.log(sim('spawn', 'booted', 'log', 'show', '--last', '4m', '--style', 'compact', '--predicate', 'process == "Drop" OR (process == "locationd" AND eventMessage CONTAINS "houseofchirag")').split('\n').slice(-60).join('\n').slice(-9000));
+  }
   process.exit(1);
 } finally { clearInterval(walk); }
