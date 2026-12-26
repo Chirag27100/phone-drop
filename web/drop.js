@@ -232,6 +232,7 @@ async function pushVault() {
       const keep = Object.fromEntries(Object.entries(friends).filter(([, f]) => !f.temp));
       const data = await sealBox(vault.aes, { name: me.name, friends: keep, groups: typeof groups === 'object' ? groups : {} }, 'data');
       const r = await vaultApi({ k: vault.k, auth: vault.auth, vault: { v: 1, priv: vault.priv, data } });
+      if (r.status === 410) checkLogin(true); // this user was deleted, or moved to a new passkey, on another device
       if (!r.ok) throw new Error('vault ' + r.status);
       vault.at = Date.now(); vault.dirty = false;
     } catch (e) { vault.dirty = true; }
@@ -271,7 +272,10 @@ async function renewVault(raw, pk, written = false) {
   const old = vault;
   const jwk = await openBox(old.aes, old.priv, 'priv');
   await newVault(jwk, raw, pk, written);
-  if (!vault.dirty) vaultApi({ k: old.k, auth: old.auth, del: true }).catch(() => {});
+  if (!vault.dirty) { // the server logs out every browser still on the old key
+    vaultApi({ k: old.k, auth: old.auth, del: true }).then(nudgeLogins).catch(() => {});
+    logins = null; checkLogin(true);
+  }
   if (old.pk && old.pk !== pk) forgetPasskey(old.pk);
 }
 // Users from before device keys: their private key can't be copied out, so they get a new key pair.
@@ -304,9 +308,79 @@ async function rekeyFriend(f, msg) {
   signal(friends[nid], { t: 'here', name: me.name });
   leavePushAddress(true); render();
 }
+// ---------------------------------------------------------------- where you're logged in
+// Every browser with this same Drop user keeps a line on Drop's server (/api/logins), next to the
+// backup: a random id, when it was last open, and its name ("iPhone · Safari") encrypted with the
+// backup's key. Logging one out leaves a mark there; that browser finds it and wipes Drop from itself.
+let login = null;                      // { sid, since }: this browser
+let logins = null, loginsErr = '';     // the last list from the server, newest first
+let loginsAt = 0, loginsBusy = null, loginsSkew = 0;
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const dev = /iPhone/.test(ua) ? 'iPhone' : isIOS ? 'iPad' : isAndroid ? (/Mobile/.test(ua) ? 'Android phone' : 'Android tablet')
+    : /Windows/.test(ua) ? 'Windows PC' : /Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux PC' : 'Device';
+  const br = /Edg(e|A|iOS)?\//.test(ua) ? 'Edge' : /OPR\/|OPT\//.test(ua) ? 'Opera' : /SamsungBrowser\//.test(ua) ? 'Samsung Internet'
+    : /Firefox\/|FxiOS\//.test(ua) ? 'Firefox' : /Chrome\/|CriOS\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  return { dev, br: standalone() ? 'Drop app' : br };
+}
+async function loginApi(v, body) {
+  const r = await fetch('/api/logins', { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ k: v.k, auth: v.auth, ...body }) });
+  if (!r.ok) throw new Error('logins ' + r.status);
+  return r.json();
+}
+// Say "I'm logged in here", and get the list back (or learn that we've been logged out)
+function checkLogin(force = false) {
+  if (!vault || !me) return Promise.resolve(false);
+  if (loginsBusy) return loginsBusy;
+  if (!force && Date.now() - loginsAt < 60000) return Promise.resolve(true);
+  const v = vault;
+  loginsBusy = (async () => {
+    try {
+      if (!login) {
+        login = await idb.get('login') || null;
+        if (!login) { login = { sid: rand(12), since: Date.now() }; await idb.set('login', login); }
+      }
+      const box = await sealBox(v.aes, { ...deviceLabel(), since: login.since }, 'login');
+      const r = await loginApi(v, { op: 'touch', sid: login.sid, box });
+      if (vault !== v) return false; // a new passkey was saved meanwhile: ask again with that one (below)
+      if (r.out) { await loggedOut(v); return false; }
+      const list = [];
+      for (const l of r.logins || []) {
+        try { list.push({ sid: l.sid, seen: l.seen, ...await openBox(v.aes, l.box, 'login') }); } catch (e) { list.push({ sid: l.sid, seen: l.seen, dev: 'Unknown device', br: '' }); }
+      }
+      if (vault !== v) return false;
+      logins = list; loginsErr = ''; loginsAt = Date.now(); loginsSkew = r.now - Date.now();
+      return true;
+    } catch (e) { loginsErr = navigator.onLine === false ? "You're offline, so this list may be out of date." : "Couldn't load your logins. Try again in a moment."; return false; }
+  })();
+  return loginsBusy.finally(() => { loginsBusy = null; renderLogins(); if (vault !== v) checkLogin(true); });
+}
+// Logged out from another device: wipe this browser. Another tab may have done that already (or moved
+// to a new passkey), so look at what's stored now and wipe only if it's still the login that ended.
+async function loggedOut(v) {
+  const [l, now] = await Promise.all([idb.get('login'), idb.get('vault')]);
+  if (l && now && l.sid === login.sid && now.k === v.k) {
+    await wipeLocal();
+    try { sessionStorage.setItem('drop-out', '1'); } catch (e) {}
+  }
+  location.reload();
+}
+// Tell our other browsers to look now. It says nothing else, and nobody can log us out with it: only
+// the server's mark does that.
+let nudgedAt = 0;
+function nudgeLogins() { if (relayUp) client.publish(TOPIC(me.id), JSON.stringify({ v: 1, f: me.id, c: 'logins' })); }
+function onLoginNudge() {
+  if (Date.now() - nudgedAt < 5000) return;
+  nudgedAt = Date.now(); setTimeout(() => checkLogin(true), 500);
+}
+window.addEventListener('online', () => checkLogin(true));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkLogin(); });
+setInterval(() => { if (!document.hidden) checkLogin(); }, 5 * 60 * 1000);
+
 // Wipe Drop from this browser (friends, files, settings). The vault on the site is left alone.
 async function wipeLocal() {
-  try { const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {}
+  try { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription(); if (sub) await sub.unsubscribe(); } catch (e) {}
   try { await (await navigator.storage.getDirectory()).removeEntry('drop', { recursive: true }); } catch (e) {}
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('drop-')) localStorage.removeItem(k); } catch (e) {}
   await idb.clear();
@@ -430,6 +504,7 @@ async function onRelay(payload) {
   let env;
   try { env = JSON.parse(dec.decode(payload)); } catch (e) { return; }
   if (!env || env.v !== 1 || typeof env.f !== 'string' || typeof env.c !== 'string') return;
+  if (env.f === me.id) { if (env.c === 'logins') onLoginNudge(); return; } // from one of our own browsers
   let f = friends[env.f];
   let pub = f && f.pub;
   if (!f) {
@@ -3932,8 +4007,80 @@ function renderSetSubs() {
     : Notification.permission === 'denied' ? 'Blocked in browser settings'
     : (Notification.permission === 'granted' && myPush) ? 'On' : 'Off';
   $('filesSub').textContent = pref('autoSave', false) && !isIOS ? 'Saved automatically' : 'Saved when you tap Save';
-  renderKeyPage();
+  renderKeyPage(); renderLogins();
 }
+
+// Settings: Where you're logged in
+function lastOpen(seen) {
+  const min = Math.max(0, Math.round((Date.now() + loginsSkew - seen) / 60000));
+  if (min < 7) return 'Open now or just used';
+  if (min < 60) return `Last open ${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `Last open ${h} ${h === 1 ? 'hour' : 'hours'} ago`;
+  return 'Last open ' + new Date(seen).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function renderLogins() {
+  const sid = login && login.sid, here = deviceLabel();
+  const others = (logins || []).filter(l => l.sid !== sid);
+  $('loginsSub').textContent = logins ? (others.length ? `This device and ${others.length} more` : 'Only this device') : 'This device';
+  const row = (l, mine) => {
+    const r = el('div', 'lrow'), round = el('span', 'round' + (mine ? ' green' : '')), t = el('span', 'row-text');
+    round.append(icon(/phone/i.test(l.dev) ? 'phone' : 'box'));
+    t.append(el('b', '', l.br ? `${l.dev} \u00b7 ${l.br}` : l.dev),
+      el('small', mine ? 'ok' : '', mine ? 'This device' : lastOpen(l.seen)));
+    if (l.since) t.append(el('small', '', 'Logged in ' + new Date(l.since).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })));
+    r.append(round, t);
+    if (!mine) {
+      const b = el('button', 'btn small quiet danger', 'Log out');
+      b.type = 'button'; b.setAttribute('aria-label', `Log out ${l.dev} ${l.br}`);
+      b.addEventListener('click', () => logOutOther(l, b));
+      r.append(b);
+    }
+    return r;
+  };
+  $('loginsList').replaceChildren(row({ ...here, since: login && login.since }, true), ...others.map(l => row(l, false)));
+  $('loginsOthers').hidden = others.length < 2;
+  $('loginsNote').textContent = !backedUp()
+    ? 'Backup is off, so this Drop user can only be on this device. Turn on backup to log in on another one.'
+    : loginsErr || (logins ? (others.length ? '' : "You're not logged in anywhere else.") : 'Checking\u2026');
+  $('loginsNote').hidden = !$('loginsNote').textContent;
+  // Devices linked with a code are separate Drop users: shown so nothing is missing, managed as friends
+  const linked = confirmedFriends().filter(f => f.mine);
+  $('linkedBox').hidden = !linked.length;
+  $('linkedList').replaceChildren(...linked.map(f => {
+    const r = el('div', 'lrow'), t = el('span', 'row-text'), b = el('button', 'btn small quiet', 'Remove');
+    t.append(el('b', '', nameOf(f)), el('small', online(f.id) ? 'ok' : '', online(f.id) ? 'Has Drop open' : 'Not open'));
+    b.type = 'button'; b.setAttribute('aria-label', `Remove ${nameOf(f)}`);
+    b.addEventListener('click', async () => { tap(); await removeFriend(f); renderLogins(); });
+    r.append(avatarOf(f), t, b);
+    return r;
+  }));
+}
+const outNote = 'Received files not saved there are deleted. It happens right away if Drop is open there, or the next time it opens online.';
+async function logOutOther(l, b) {
+  tap();
+  if (!confirm(`Log out ${l.dev}${l.br ? ' \u00b7 ' + l.br : ''}? ${outNote}`)) return;
+  b.disabled = true;
+  try {
+    await loginApi(vault, { op: 'out', sid: l.sid });
+    logins = (logins || []).filter(x => x.sid !== l.sid);
+    nudgeLogins(); toast(`${l.dev} is logged out.`);
+  } catch (e) { toast("Couldn't log it out. Check your connection and try again."); }
+  b.disabled = false; renderLogins();
+}
+$('loginsOthers').addEventListener('click', async () => {
+  tap();
+  if (!login || !confirm(`Log out everywhere except this device? ${outNote}`)) return;
+  const b = $('loginsOthers'); b.disabled = true;
+  try {
+    await loginApi(vault, { op: 'others', sid: login.sid });
+    logins = (logins || []).filter(x => x.sid === login.sid);
+    nudgeLogins(); toast('Logged out everywhere else.');
+  } catch (e) { toast("Couldn't log them out. Check your connection and try again."); }
+  b.disabled = false; renderLogins();
+});
+$('loginsHere').addEventListener('click', () => $('keyLeave').click());
+document.querySelector('[data-page="setLogins"]').addEventListener('click', () => { renderLogins(); checkLogin(true); });
 
 // Settings: Backup
 function renderKeyPage() {
@@ -3943,7 +4090,8 @@ function renderKeyPage() {
     ? 'Backup is off. If this browser forgets Drop, your friends are gone. Turn it on: your phone saves a passkey for Drop, and Face ID or your fingerprint brings everything back on any phone or browser.'
     : (vault.pk ? 'Backed up with a passkey in your password manager (iCloud Keychain or Google Password Manager). On a new phone or browser, open Drop, tap I already use Drop, and use Face ID or your fingerprint.'
       : 'Backed up with a written key. On a new phone or browser, open Drop, tap I already use Drop, then Use a written key.')
-      + (vault.dirty ? ' The latest changes upload when you\u2019re online.' : ` Up to date (${when}).`);
+      + (vault.dirty ? ' The latest changes upload when you\u2019re online.' : ` Up to date (${when}).`)
+      + ' Saving a new passkey logs you out on your other devices, and deletes received files not saved there.';
   $('keyNew').textContent = vault && vault.pk ? 'Save a new passkey' : 'Turn on backup';
   $('keyNew').hidden = !passkeysOk();
   $('keyWritten').textContent = passkeysOk() ? 'No passkeys? Use a written key instead' : 'Turn on backup with a written key';
@@ -3963,7 +4111,7 @@ async function turnOnBackup(written) {
 }
 for (const [id, written] of [['keyNew', false], ['keyWritten', true]]) $(id).addEventListener('click', async () => {
   tap();
-  if (written && backedUp() && !confirm('Use a written key instead? Your current backup key stops working.')) return;
+  if (written && backedUp() && !confirm('Use a written key instead? Your current backup key stops working, and your other devices are logged out (received files not saved there are deleted).')) return;
   const b = $(id); b.disabled = true;
   try { await turnOnBackup(written); } catch (e) { toast("Couldn't turn on backup. Try again."); }
   finally { b.disabled = false; renderKeyPage(); }
@@ -3973,6 +4121,7 @@ $('keyLeave').addEventListener('click', async () => {
   if (!backedUp()) { if (!confirm('Backup is off: removing Drop here loses your friends for good. Remove anyway?')) return; }
   else if (!confirm(`Remove Drop from this browser? Received files you haven\u2019t saved are deleted. ${vault.pk ? 'Your passkey' : 'Your written key'} brings this same you back in any browser.`)) return;
   if (vault && vault.dirty && !(await pushVault()) && !confirm("Your latest friends haven't uploaded yet (you're offline). Remove anyway?")) return;
+  if (vault && login) { try { await loginApi(vault, { op: 'out', sid: login.sid }); nudgeLogins(); } catch (e) {} } // off the list
   await wipeLocal(); location.reload();
 });
 $('keyDelete').addEventListener('click', async () => {
@@ -3980,7 +4129,7 @@ $('keyDelete').addEventListener('click', async () => {
   const typed = prompt('Delete your Drop user everywhere? Your friends lose you, your backup is deleted, and this can\u2019t be undone. Type DELETE to confirm.');
   if ((typed || '').trim().toUpperCase() !== 'DELETE') return;
   for (const f of Object.values(friends).filter(f => f.confirmed && !f.temp)) await signal(f, { t: 'bye' }).catch(() => {});
-  if (vault) { try { await vaultApi({ k: vault.k, auth: vault.auth, del: true }); } catch (e) {} forgetPasskey(vault.pk); }
+  if (vault) { try { await vaultApi({ k: vault.k, auth: vault.auth, del: true }); nudgeLogins(); } catch (e) {} forgetPasskey(vault.pk); }
   await wipeLocal(); location.reload();
 });
 
@@ -4007,6 +4156,7 @@ async function start() {
     if (!passkeysOk()) { $('setupHave').hidden = true; $('setupPasskeyHint').hidden = true; }
     let busy = false;
     const say = t => { $('setupMsg').hidden = !t; $('setupMsg').textContent = t || ''; };
+    try { if (sessionStorage.getItem('drop-out')) { sessionStorage.removeItem('drop-out'); say('You were logged out here from another of your devices.'); } } catch (e) {}
     const made = await new Promise(res => {
       $('setupForm').addEventListener('submit', async e => {
         e.preventDefault();
@@ -4048,7 +4198,7 @@ async function start() {
   connectRelay();
   render();
   refreshPush().then(() => { announce(); leavePushAddress(); });
-  if (vault && vault.dirty) pushVault();
+  Promise.resolve(vault && vault.dirty && pushVault()).then(() => checkLogin(true)); // after the backup: logins are kept next to it
   locResume(); // share my location: carry on after a reload, or wipe the note of one that ended
   collectMailbox();
   openLink(location.hash);

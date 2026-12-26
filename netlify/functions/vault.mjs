@@ -3,7 +3,7 @@
 //
 //   GET  /api/vault?k=<lookup>                     -> { vault } or 404
 //   POST /api/vault { k, auth, vault }              keep (replace) the backup
-//   POST /api/vault { k, auth, del: true }          delete it
+//   POST /api/vault { k, auth, del: true }          delete it, and log out every browser that used it
 //
 // The device key never reaches this function. The phone derives three things from it: `k` (where
 // the backup lives), `auth` (the secret that allows changing it) and the encryption key (which never
@@ -23,11 +23,11 @@ const sha = s => createHash('sha256').update('pr-drop-vault|' + s).digest('hex')
 const box = (b, max) => b && typeof b.n === 'string' && B64.test(b.n) && b.n.length < 40 && typeof b.c === 'string' && B64.test(b.c) && b.c.length < max;
 
 export default async req => {
-  const store = getStore('drop-vault');
+  const store = getStore({ name: 'drop-vault', consistency: 'strong' });
   if (req.method === 'GET') {
     const k = new URL(req.url).searchParams.get('k') || '';
     if (!K.test(k)) return json({ vault: null }, 400);
-    const rec = await store.get('v/' + k, { type: 'json' }).catch(() => null);
+    const rec = await store.get('v/' + k, { type: 'json' });
     if (!rec) return json({ vault: null }, 404);
     return json({ vault: rec.vault });
   }
@@ -36,12 +36,22 @@ export default async req => {
     try { body = await req.json(); } catch { return json({ ok: false }, 400); }
     const { k, auth, vault, del } = body || {};
     if (!K.test(k || '') || !AUTH.test(auth || '')) return json({ ok: false }, 400);
-    const rec = await store.get('v/' + k, { type: 'json' }).catch(() => null);
+    const rec = await store.get('v/' + k, { type: 'json' });
     if (rec) { // only whoever made it may change it
       const a = Buffer.from(sha(auth)), b = Buffer.from(String(rec.auth || ''));
       if (a.length !== b.length || !timingSafeEqual(a, b)) return json({ ok: false }, 403);
     }
-    if (del) { if (rec) await store.delete('v/' + k); return json({ ok: true }); }
+    if (del) {
+      if (rec) {
+        await store.setJSON(`x/${k}/all`, { auth: rec.auth, at: Date.now() }); // see logins.mjs
+        await store.delete('v/' + k);
+        const { blobs } = await store.list({ prefix: `s/${k}/` });
+        await Promise.all(blobs.map(b => store.delete(b.key)));
+      }
+      return json({ ok: true });
+    }
+    // Deleted or replaced: a browser still logged in must not bring the old backup back
+    if (!rec && await store.get(`x/${k}/all`, { type: 'json' })) return json({ ok: false, gone: true }, 410);
     const ok = vault && vault.v === 1 && box(vault.priv, 2000) && box(vault.data, 400000);
     if (!ok) return json({ ok: false }, 400);
     await store.setJSON('v/' + k, { auth: rec ? rec.auth : sha(auth), vault: { v: 1, priv: vault.priv, data: vault.data, at: Date.now() } });

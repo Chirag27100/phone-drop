@@ -138,6 +138,7 @@ select { height:36px; border-radius:999px; border:0; background:var(--card-2); c
 .row-text { flex:1; min-width:0; display:grid; gap:1px; }
 .row-text b { font-size:15.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; }
 .row-text small { color:var(--muted); font-size:13px; line-height:1.4; }
+.row-text small.ok { color:var(--ok); }
 
 /* quick send: round avatars */
 .quick { display:flex; gap:18px; overflow-x:auto; margin:16px -20px 0; padding:0 20px 2px; scroll-snap-type:x proximity; scrollbar-width:none; }
