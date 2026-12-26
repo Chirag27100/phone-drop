@@ -86,6 +86,7 @@ final class Site {
       for (String path : paths) {
         if (path.contains("..")) return;
         byte[] b = fetch(http, path, path.equals("/") ? csp : null); if (b.length == 0) return;
+        if (path.equals("/")) b = new String(b, StandardCharsets.UTF_8).replaceAll("<script[^>]*src=\"/\\.netlify/[^>]*></script>", "").getBytes(StandardCharsets.UTF_8); // the host's own badge: only Drop's code runs in the app
         write(new File(tmp, path.equals("/") ? "/index.html" : path), b);
       }
       if (csp[0] == null || !csp[0].contains("script-src 'self'")) return; // never run Drop without its security rules

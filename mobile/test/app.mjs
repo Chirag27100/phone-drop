@@ -28,6 +28,7 @@ http.createServer((q, r) => {
       if (mode !== 'same' && p === '/sw.js') d = String(d).replace(/phone-drop-v\d+/, 'phone-drop-v' + (mode === 'newer' ? 9001 : 9002));
       if (mode === 'newer' && p === '/drop.js') d = d + '\nwindow.__newer = 1;';
       if (mode === 'broken' && p === '/drop.js') d = 'this is not javascript';
+      if (p === '/') d = String(d).replace('</body>', '<script async src="/.netlify/scripts/hud?variant=public" data-nf-variant="public"></script></body>'); // as the live site's host does
       r.end(d);
     } catch (e) { r.statusCode = 404; r.end(); }
   });
@@ -128,6 +129,7 @@ try {
   await part('updates', async () => {
     mode = 'newer'; await kill(); await start(); await until('the newer Drop to be fetched', () => asked.includes('/vendor/jsQR-1.4.0.js')); await W(3000); assert.equal(await phone.run('return window.__newer || 0'), 0);
     await kill(); await start(); assert.equal(await phone.run('return window.__newer || 0'), 1); assert.ok(await phone.run('for (let i = 0; i < 20 && !__drop.me(); i++) await W(300); return !!__drop.me()')); ok('a newer Drop on the site is picked up by itself, with everything kept');
+    assert.equal(await phone.run(`return document.querySelectorAll('script[src*=netlify]').length`), 0, 'only Drop\u2019s own code');
     mode = 'broken'; asked.length = 0; await kill(); await start(); await until('the broken one to be fetched', () => asked.includes('/vendor/jsQR-1.4.0.js')); await W(3000);
     await kill(); await start(); assert.equal(await phone.run('return typeof window.__drop'), 'undefined'); await kill(); await start(); await kill(); asked.length = 0; await start();
     assert.equal(await phone.run('return typeof window.__drop'), 'object'); await W(6000); assert.ok(!asked.includes('/drop.js'), 'and not fetched again'); ok('a broken Drop is dropped again, and the app\u2019s own is used');
