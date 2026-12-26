@@ -24,6 +24,7 @@
   <h1 class="title" id="pageTitle">Drop</h1>
   <div class="top-right">
     <span class="status" id="statusPill"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
+    <button class="bell-btn" id="bellBtn" type="button" aria-label="Notifications" title="Notifications"><i class="ic" data-ic="bell"></i><i class="badge ask" id="bellBadge" hidden></i></button>
     <button class="me-btn gear" id="settingsBtn" aria-label="You and settings" title="You and settings"><span id="meInitial">·</span></button>
   </div>
   <!-- Share my location: always on screen while this phone shares it -->
@@ -106,6 +107,8 @@
         <small class="near-note">On your Wi-Fi right now. They accept each send after checking the safety code.</small>
       </div>
 
+      </div>
+      <div class="col col-b">
       <!-- Friends -->
       <div class="sec-head friends-head">
         <p class="label">Friends</p>
@@ -117,8 +120,6 @@
       <ul class="card list friends" id="friends"></ul>
       <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
       <p class="hint swipe-hint" id="swipeHint" hidden>Swipe a friend to the left to share your location, edit or remove them.</p>
-      </div>
-      <div class="col col-b">
       <!-- Things for you: one at a time, each can be dismissed -->
       <div id="forYou"></div>
 
@@ -201,6 +202,18 @@
   </div>
   <p class="hint" id="pickFriendNote"></p>
   <div class="list plain" id="pickFriendList"></div>
+</dialog>
+
+<!-- Notifications (the bell) -->
+<dialog class="sheet bell-sheet" id="bellSheet" aria-labelledby="bellTitle">
+  <div class="sheet-head">
+    <h2 id="bellTitle">Notifications</h2>
+    <button class="link" id="bellClear" type="button" hidden>Clear all</button>
+    <button class="iconbtn" id="bellClose" aria-label="Close">×</button>
+  </div>
+  <ul class="notices" id="bellList"></ul>
+  <p class="empty bell-empty" id="bellEmpty">You're all caught up. Files, requests and reactions from friends show up here.</p>
+  <p class="hint center" id="bellHint" hidden>Slide one off to delete it.</p>
 </dialog>
 
 <!-- App lock -->
