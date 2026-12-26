@@ -20,7 +20,7 @@ jobs:
       - name: Build
         run: |
           cd mobile/android
-          gradle --console=plain :app:assembleDebug -Pbuild=${{ github.run_number }}
+          gradle --console=plain :app:assembleDebug -PbuildNo=${{ github.run_number }}
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/drop.apk"
           gradle --console=plain :app:assembleDebug -Psite=http://10.0.2.2:8772
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/drop-test.apk"

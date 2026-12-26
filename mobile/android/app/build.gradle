@@ -10,7 +10,7 @@ android {
     applicationId 'com.houseofchirag.drop'
     minSdk 26
     targetSdk 36
-    versionCode((project.findProperty('build') ?: '1') as int)
+    versionCode((project.findProperty('buildNo') ?: '1') as int)
     versionName '1.0'
     buildConfigField 'String', 'SITE', "\"${site}\""
     buildConfigField 'String', 'RELAY', '"wss://broker.emqx.io:8084/mqtt"'
