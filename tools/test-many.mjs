@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 const src = readFileSync(new URL('../web/drop.js', import.meta.url), 'utf8');
 const a = src.indexOf('// ---- many:pure-begin'), b = src.indexOf('// ---- many:pure-end');
 assert.ok(a > 0 && b > a, 'pure block markers not found');
-const M = new Function(src.slice(a, b) + '\nreturn { MANY_SEND, MANY_ASK, MANY_ASK_SLOW, MANY_JOIN, MANY_MAX, MANY_DONE, manyStatus, manyLoad, manyPlan, manySummary, manyJoiners, manyJoinOpen };')();
+const M = new Function(src.slice(a, b) + '\nreturn { MANY_SEND, MANY_ASK, MANY_ASK_SLOW, MANY_JOIN, MANY_MAX, MANY_DONE, manyStatus, manyLoad, manyPlan, manySummary, manyJoiners, manyJoinOpen, manyHere };')();
 
 let pass = 0;
 const test = (name, fn) => { fn(); pass++; console.log('ok -', name); };
@@ -126,6 +126,15 @@ test('leaving before being asked is skipped, joining an "everyone" send is asked
   assert.equal(s.left, 2, s.text);
   assert.equal(s.total, 17, 'two joined');
   assert.equal(s.done, 15, s.text);
+});
+
+test('someone who became a friend while in line is still here, not "left"', () => {
+  const now = 100000, nearby = [{ id: 'friend', seen: now - 1000 }, { id: 'gone', seen: now - 50000 }]; // the map keeps friends; nearList hides them
+  const here = M.manyHere(nearby, now);
+  const b = { cancelled: false, people: ['friend', 'gone', 'bye'].map(id => ({ id, status: 'queued', askedAt: 0 })) };
+  const plan = M.manyPlan(b, () => null, p => here.has(p.id), now);
+  assert.deepEqual(plan.ask.map(p => p.id), ['friend']);
+  assert.deepEqual(plan.left.map(p => p.id), ['gone', 'bye']);
 });
 
 test('ticked people: nobody who joins is added', () => {

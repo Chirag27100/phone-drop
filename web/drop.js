@@ -2948,6 +2948,13 @@ function manyJoiners(b, present, now) {
   const have = new Set(b.people.map(p => p.id));
   return present.filter(n => !have.has(n.id)).slice(0, Math.max(0, MANY_MAX - b.people.length));
 }
+// Who is still on the Wi-Fi. Not nearList: that hides friends, and someone who became a friend while
+// waiting for their turn hasn't left.
+function manyHere(all, now) {
+  const ids = new Set();
+  for (const n of all) if (now - n.seen < 45000) ids.add(n.id);
+  return ids;
+}
 // ---- many:pure-end
 
 var manyBatches = new Map(); // id -> { id, everyone, files, at, people: [{ id, name, pub, status, askedAt }], cancelled, noJoin, open, joined }
@@ -2997,7 +3004,7 @@ const manySoon = () => { if (!manyTimer) manyTimer = setTimeout(manyStep, 60); }
 function manyStep() {
   manyTimer = null;
   const ix = manyIndex(), now = Date.now(), present = nearOn() ? nearList() : [];
-  const here = new Set(present.map(n => n.id));
+  const here = manyHere(nearOn() ? nearby.values() : [], now);
   let busy = false;
   const load = { active: 0, asking: 0 }; // over all batches: they share one phone's upload
   for (const b of manyBatches.values()) {
@@ -3011,7 +3018,7 @@ function manyStep() {
     const plan = manyPlan(b, p => xs.get(p.id) || null, p => here.has(p.id), now, load);
     for (const p of plan.left) p.status = 'left';
     for (const p of plan.stale) p.status = 'failed'; // startSend couldn't even start
-    for (const p of plan.ask) { p.status = 'asked'; p.askedAt = now; startSend(nearFriend(p), b.files, { many: b.id }); }
+    for (const p of plan.ask) { p.status = 'asked'; p.askedAt = now; startSend(nearFriend(p), b.files, { many: b.id, temp: true }); } // temp: never copied to storage, even if they're a friend by now
     for (const x of plan.go) manyRelease(x);
     const sum = manySummary(b.people.map(p => manyStatus(p, xs.get(p.id))));
     if (!sum.finished || manyJoinOpen(b, now)) busy = true;
