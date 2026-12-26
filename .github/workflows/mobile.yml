@@ -124,14 +124,14 @@ jobs:
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: 36 # new enough for passkeys, which bring people's friends over
           target: google_apis
           arch: x86_64
           cores: 4
           ram-size: 4096M
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash mobile/test/release.sh
+          script: bash mobile/test/release.sh passkeys
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: release-screens, path: 'shot-*.png' }
