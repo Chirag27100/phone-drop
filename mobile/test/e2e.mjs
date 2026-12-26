@@ -20,13 +20,23 @@ const [a, b] = [await kp(), await kp()];
 const pair = async (priv, pub) => ({ hk: await wc.subtle.importKey('raw', await wc.subtle.deriveBits({ name: 'ECDH', public: pub }, priv, 256), 'HKDF', false, ['deriveBits']), salt: new TextEncoder().encode([me, friend].sort().join('|')) });
 const key = await locKeyBits(await pair(a.privateKey, b.publicKey), me, friend); // ours, given to the app
 const open = await wc.subtle.importKey('raw', await locKeyBits(await pair(b.privateKey, a.publicKey), me, friend), 'AES-GCM', false, ['decrypt']); // the friend's own
-const read = async env => { assert.equal(env.s, 'loc'); return locOnly(JSON.parse(new TextDecoder().decode(await wc.subtle.decrypt({ name: 'AES-GCM', iv: Buffer.from(env.n, 'base64url'), additionalData: new TextEncoder().encode(`${me}>${friend}`) }, open, Buffer.from(env.c, 'base64url'))))); };
+const page = {}; // the real page's own user, once it runs in Chrome (its key pair with the friend: see below)
+const read = async env => { if (env.s !== 'loc') return { t: 'page' }; if (env.f === page.id) return locOnly(JSON.parse(new TextDecoder().decode(await wc.subtle.decrypt({ name: 'AES-GCM', iv: Buffer.from(env.n, 'base64url'), additionalData: new TextEncoder().encode(`${page.id}>${friend}`) }, page.open, Buffer.from(env.c, 'base64url')))));
+  return locOnly(JSON.parse(new TextDecoder().decode(await wc.subtle.decrypt({ name: 'AES-GCM', iv: Buffer.from(env.n, 'base64url'), additionalData: new TextEncoder().encode(`${me}>${friend}`) }, open, Buffer.from(env.c, 'base64url'))))); };
 
 const got = [], notes = [];
-http.createServer((q, r) => { let s = ''; q.on('data', d => s += d); q.on('end', async () => { try { const o = JSON.parse(s); assert.equal(o.slot, 'loc'); assert.equal(o.to, friend); notes.push(await read(o.env)); } catch (e) { console.log('mailbox:', e.message); } r.setHeader('content-type', 'application/json'); r.end('{"ok":true}'); }); }).listen(8772);
+const web = new URL('../../web/', import.meta.url), types = { js: 'application/javascript', css: 'text/css', html: 'text/html', png: 'image/png', webmanifest: 'application/manifest+json' };
+http.createServer((q, r) => {
+  const p = new URL(q.url, 'http://x').pathname;
+  if (q.method === 'GET') { // the real Drop, for the phone's Chrome
+    if (p.startsWith('/api/')) { r.setHeader('content-type', 'application/json'); r.end('{"items":[]}'); return; }
+    try { const f = new URL('.' + (p === '/' ? '/index.html' : p), web); const d = fs.readFileSync(f); r.setHeader('content-type', types[f.pathname.split('.').pop()] || 'application/octet-stream'); r.end(d); } catch (e) { r.statusCode = 404; r.end(); }
+    return;
+  }
+  let s = ''; q.on('data', d => s += d); q.on('end', async () => { try { const o = JSON.parse(s); if (o.slot !== 'loc') { r.end('{"ok":true}'); return; } assert.equal(o.to, friend); notes.push(await read(o.env)); } catch (e) { console.log('mailbox:', e.message); } r.setHeader('content-type', 'application/json'); r.end('{"ok":true}'); }); }).listen(8772);
 const c = ctx.mqttLite.connect('wss://broker.emqx.io:8084/mqtt', { clientId: 'e2e-' + rand(6) });
 await new Promise(r => c.on('connect', () => { c.subscribe('pr-drop/v1/' + friend); r(); }));
-c.on('message', async (t, p) => { got.push({ ...await read(JSON.parse(Buffer.from(p).toString())), rx: Date.now() }); });
+c.on('message', async (t, p) => { try { got.push({ ...await read(JSON.parse(Buffer.from(p).toString())), rx: Date.now() }); } catch (e) { console.log('     (a message that could not be read: ' + e.message + ')'); } });
 
 const link = o => 'houseofchirag-drop://loc?d=' + b64u(JSON.stringify({ v: 1, me, ...o }));
 const view = l => droid ? adb('shell', `am start -W -a android.intent.action.VIEW -d '${l}'`) : sim('openurl', 'booted', l);
@@ -95,6 +105,34 @@ try {
     adb('shell', 'input keyevent KEYCODE_HOME'); adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await tap('Stop sharing');
     await until('the goodbye', () => got.some(x => x.sid === s3.sid && x.t === 'locStop'), 20000); await until('the service to end', () => !running(), 20000);
     console.log('ok   Stop on the notification works');
+
+    // ---- the real page in the phone's Chrome, opened by the app, handing a share over and stopping it
+    adb('shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome');
+    adb('shell', `echo '_ --disable-fre --no-first-run --no-default-browser-check --disable-features=PrivacySandboxSettings4' > /data/local/tmp/chrome-command-line`);
+    adb('shell', 'am', 'force-stop', 'com.android.chrome'); adb('shell', 'am', 'start', '-n', APP + '/.MainActivity');
+    adb('forward', 'tcp:9333', 'localabstract:chrome_devtools_remote');
+    let tab; await until('Drop to open in Chrome', () => { fetch('http://127.0.0.1:9333/json').then(r => r.json()).then(a => { tab = a.find(x => x.type === 'page' && x.url.startsWith('http://localhost:8772')) || tab; }, () => {}); return tab; }, 60000);
+    await W(4000);
+    const run = async (js, tapped = true) => { const w = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((r, j) => { w.onopen = r; w.onerror = () => j(new Error('devtools')); });
+      const out = await new Promise(r => { w.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result); }; w.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: `(async()=>{const W=ms=>new Promise(r=>setTimeout(r,ms));${js}})()`, awaitPromise: true, returnByValue: true, userGesture: tapped } })); });
+      w.close(); if (out.exceptionDetails) throw new Error(JSON.stringify(out.exceptionDetails).slice(0, 500)); return out.result.value; };
+    console.log('     ' + await run('return navigator.userAgent'));
+    await run(`if (!__drop.me()) { delete window.PublicKeyCredential; document.getElementById('setupForm').requestSubmit(); } await W(500)`); await W(6000);
+    shot('page'); const who = await run(`return { me: __drop.me() && { id: __drop.me().id, pub: __drop.me().pub }, app: localStorage.getItem('drop-locApp'), hash: location.hash }`);
+    assert.ok(who.me, 'a user was made'); assert.ok(/"s":"[A-Za-z0-9_-]{32}"/.test(who.app || ''), 'the page knows the app is here: ' + JSON.stringify(who.app)); assert.equal(who.hash, '', 'and the secret is out of the address');
+    console.log('ok   the app opens Drop in Chrome, and the page knows it');
+    const pub = b64u(await wc.subtle.exportKey('raw', b.publicKey)); page.id = who.me.id;
+    const pk = await wc.subtle.importKey('raw', Buffer.from(who.me.pub, 'base64url'), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const k = { hk: await wc.subtle.importKey('raw', await wc.subtle.deriveBits({ name: 'ECDH', public: pk }, b.privateKey, 256), 'HKDF', false, ['deriveBits']), salt: new TextEncoder().encode([page.id, friend].sort().join('|')) };
+    page.open = await wc.subtle.importKey('raw', await locKeyBits(k, page.id, friend), 'AES-GCM', false, ['decrypt']);
+    const at = got.length;
+    await run(`__drop.friends()['${friend}'] = { id: '${friend}', name: 'Asha', pub: '${pub}', confirmed: true, added: Date.now() }; dispatchEvent(new Event('online')); for (let i = 0; i < 40 && !document.querySelector('#friends .f-actions .loc'); i++) await W(500); document.querySelector('#friends .f-actions .loc').click(); await W(300)`);
+    await run(`document.querySelector('#locSheet [data-loc-min="15"]').click(); await W(1500)`); await W(2500); shot('handover');
+    await until('positions from the share the page started', () => got.slice(at).some(x => x.t === 'loc' && typeof x.lat === 'number'), 40000);
+    console.log('ok   Share in the page starts the app\u2019s sharing, with no extra question');
+    await run(`document.getElementById('locBannerStop').click(); await W(800)`);
+    await until('the service to end', () => !running(), 25000); assert.ok(got.slice(at).some(x => x.t === 'locStop'));
+    console.log('ok   Stop in the page stops it');
   }
   console.log('\nall passed'); process.exit(0);
 } catch (e) {

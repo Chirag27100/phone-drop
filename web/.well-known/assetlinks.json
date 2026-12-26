@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.houseofchirag.drop",
+    "sha256_cert_fingerprints": ["EC:97:57:7B:55:09:26:50:DE:E7:F0:CA:F1:78:1E:5C:DD:DB:F9:FC:0D:7E:91:B0:A2:FF:6C:A4:F4:48:62:CB"]
+  }
+}]
