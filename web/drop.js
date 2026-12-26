@@ -4401,7 +4401,8 @@ function camPoint(v, x, y) {
   return { x: (x - b.r.left - b.ox) / (v.videoWidth * b.s), y: (y - b.r.top - b.oy) / (v.videoHeight * b.s) };
 }
 // A still at the best size there is: the camera's own photo (Android), or a full-size video frame (iPhone)
-async function camStill(stream, video) {
+// mirror: save it the way a mirrored preview showed it (selfies)
+async function camStill(stream, video, mirror = false) {
   const track = stream.getVideoTracks()[0];
   if ('ImageCapture' in window && track && track.readyState === 'live') {
     try {
@@ -4410,17 +4411,30 @@ async function camStill(stream, video) {
       try { const c = await ic.getPhotoCapabilities(); if (c.imageWidth && c.imageHeight && c.imageWidth.max) size = { imageWidth: c.imageWidth.max, imageHeight: c.imageHeight.max }; } catch (e) {}
       if (!size || size.imageWidth * size.imageHeight >= px) {
         const blob = await Promise.race([ic.takePhoto(size || undefined).catch(() => ic.takePhoto()), sleep(5000).then(() => null)]);
-        if (blob && blob.size) return blob;
+        if (blob && blob.size) return mirror ? await camMirror(blob) : blob;
       }
     } catch (e) { /* this camera can't: use the video frame */ }
   }
   if (!video.videoWidth) throw new Error('no picture');
   const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight;
-  c.getContext('2d').drawImage(video, 0, 0);
+  const g = c.getContext('2d');
+  if (mirror) { g.translate(c.width, 0); g.scale(-1, 1); }
+  g.drawImage(video, 0, 0);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
   c.width = c.height = 0; // iPhones are short of canvas memory: give it back now
   if (!blob) throw new Error('no picture');
   return blob;
+}
+// The camera's own photo, turned the right way up and mirrored left to right, at full size. If this
+// phone can't do that, the caller falls back to the video frame, which is mirrored as it's drawn.
+async function camMirror(blob) {
+  const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(bmp, 0, 0); bmp.close();
+  const out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.97));
+  c.width = c.height = 0;
+  if (!out) throw new Error('no picture');
+  return out;
 }
 const camStamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`; };
 
@@ -4586,7 +4600,7 @@ async function dcStart() {
   if (dc !== D || D.turn !== turn) { camStop(stream); return; } // closed or switched meanwhile
   D.stream = stream; D.mute = mute;
   const s = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
-  const v = $('dcVideo'); v.classList.toggle('mirror', (s.facingMode || D.facing) === 'user'); // like a mirror while you aim; saved the true way round
+  const v = $('dcVideo'); v.classList.toggle('mirror', (s.facingMode || D.facing) === 'user'); // like a mirror while you aim, and photos are saved that way (dcPhoto)
   v.srcObject = stream; try { await v.play(); } catch (e) {}
   if (dc !== D || D.turn !== turn) return;
   dcCtl.use(stream); dcBar();
@@ -4622,7 +4636,7 @@ async function dcPhoto() {
   const D = dc, turn = D.turn; D.busy = true; dcBar(); tap();
   const f = $('dcFlash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
   try {
-    const blob = await camStill(D.stream, $('dcVideo'));
+    const blob = await camStill(D.stream, $('dcVideo'), $('dcVideo').classList.contains('mirror')); // a selfie comes out as you saw it
     D.busy = false;
     if (dc !== D || D.turn !== turn) return;
     dcTake(blob, `Photo ${camStamp()}.${blob.type === 'image/png' ? 'png' : 'jpg'}`);
