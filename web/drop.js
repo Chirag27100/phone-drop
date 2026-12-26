@@ -4567,10 +4567,13 @@ function camPoint(v, x, y) {
   const b = camFitBox(v);
   return { x: (x - b.r.left - b.ox) / (v.videoWidth * b.s), y: (y - b.r.top - b.oy) / (v.videoHeight * b.s) };
 }
-// A still at the best size there is: the camera's own photo (Android), or a full-size video frame (iPhone)
-// mirror: save it the way a mirrored preview showed it (selfies)
+// A still at the best size there is: the camera's own photo, or a full-size video frame where there's
+// none. mirror: save it the way a mirrored preview showed it (selfies).
+// Phones can hand back an empty picture without any error (a canvas too big for them, a camera that
+// isn't ready), so each try is compared with what the camera shows, and an empty one is never kept.
 async function camStill(stream, video, mirror = false) {
-  const track = stream.getVideoTracks()[0];
+  const track = stream.getVideoTracks()[0], seen = camPicture(video); // is there anything to see at all?
+  const good = async blob => !!(blob && blob.size) && (!seen || await camHasPicture(blob));
   if ('ImageCapture' in window && track && track.readyState === 'live') {
     try {
       const ic = new ImageCapture(track), px = video.videoWidth * video.videoHeight;
@@ -4578,30 +4581,75 @@ async function camStill(stream, video, mirror = false) {
       try { const c = await ic.getPhotoCapabilities(); if (c.imageWidth && c.imageHeight && c.imageWidth.max) size = { imageWidth: c.imageWidth.max, imageHeight: c.imageHeight.max }; } catch (e) {}
       if (!size || size.imageWidth * size.imageHeight >= px) {
         const blob = await Promise.race([ic.takePhoto(size || undefined).catch(() => ic.takePhoto()), sleep(5000).then(() => null)]);
-        if (blob && blob.size) return mirror ? await camMirror(blob) : blob;
+        if (await good(blob)) {
+          if (!mirror) return blob;
+          for (const flip of [camMirror, camMirrorTag]) { const b = await flip(blob).catch(() => null); if (await good(b)) return b; }
+        }
       }
     } catch (e) { /* this camera can't: use the video frame */ }
   }
   if (!video.videoWidth) throw new Error('no picture');
-  const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight;
-  const g = c.getContext('2d');
-  if (mirror) { g.translate(c.width, 0); g.scale(-1, 1); }
-  g.drawImage(video, 0, 0);
-  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
-  c.width = c.height = 0; // iPhones are short of canvas memory: give it back now
-  if (!blob) throw new Error('no picture');
-  return blob;
+  for (let n = 0; n < 3; n++) { // again if it came out empty: the next frame, then a smaller canvas
+    if (n) await sleep(150);
+    const k = n < 2 ? 1 : Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
+    const g = c.getContext('2d');
+    if (mirror) { g.translate(c.width, 0); g.scale(-1, 1); }
+    g.drawImage(video, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
+    c.width = c.height = 0; // iPhones are short of canvas memory: give it back now
+    if (await good(blob)) return blob;
+  }
+  throw new Error('no picture');
 }
-// The camera's own photo, turned the right way up and mirrored left to right, at full size. If this
-// phone can't do that, the caller falls back to the video frame, which is mirrored as it's drawn.
+// Does this (video or decoded photo) show anything, or is it one flat colour?
+function camPicture(src) {
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, 32, 32);
+    const d = g.getImageData(0, 0, 32, 32).data, lo = [255, 255, 255], hi = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) { lo[j] = Math.min(lo[j], d[i + j]); hi[j] = Math.max(hi[j], d[i + j]); }
+    return Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) > 6;
+  } catch (e) { return false; }
+}
+async function camHasPicture(blob) {
+  let bmp;
+  try { bmp = await createImageBitmap(blob, { resizeWidth: 256, resizeHeight: 256 }); } catch (e) { return false; }
+  const ok = camPicture(bmp); bmp.close();
+  return ok;
+}
+// The camera's own photo, turned the right way up and mirrored left to right, at full size
+const CAM_CANVAS = 16777216; // the most pixels an iPhone draws: anything bigger comes out empty
 async function camMirror(blob) {
   const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  if (bmp.width * bmp.height > CAM_CANVAS) { bmp.close(); throw new Error('too big to redraw'); } // camMirrorTag then
   const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-  const g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(bmp, 0, 0); bmp.close();
+  const g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(bmp, 0, 0);
   const out = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.97));
-  c.width = c.height = 0;
+  bmp.close(); c.width = c.height = 0;
   if (!out) throw new Error('no picture');
   return out;
+}
+// The same for a photo too big to redraw: the picture itself stays as it is, and the photo's own
+// "which way up" tag (EXIF orientation) says it's mirrored, which photo apps and browsers follow.
+async function camMirrorTag(blob) {
+  const head = new Uint8Array(await blob.slice(0, 262144).arrayBuffer()), v = new DataView(head.buffer);
+  if (head.length < 4 || v.getUint16(0) !== 0xFFD8) throw new Error('not a JPEG');
+  for (let p = 2; p + 4 <= head.length && head[p] === 0xFF && head[p + 1] !== 0xDA; p += 2 + v.getUint16(p + 2)) {
+    if (head[p + 1] !== 0xE1 || p + 18 > head.length || v.getUint32(p + 4) !== 0x45786966) continue; // "Exif"
+    const t = p + 10, le = v.getUint16(t) === 0x4949, d = t + v.getUint32(t + 4, le);
+    if (d + 2 > head.length) break;
+    for (let i = 0, n = v.getUint16(d, le); i < n && d + 14 + i * 12 <= head.length; i++) {
+      const e = d + 2 + i * 12;
+      if (v.getUint16(e, le) !== 0x0112) continue;
+      v.setUint16(e + 8, [2, 2, 1, 4, 3, 6, 5, 8, 7][v.getUint16(e + 8, le)] || 2, le); // each way up, mirrored
+      return new Blob([head, blob.slice(head.length)], { type: 'image/jpeg' });
+    }
+    break;
+  }
+  // No tag yet: add one that says "mirrored"
+  const tag = new Uint8Array([0xFF, 0xE1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0]);
+  return new Blob([head.subarray(0, 2), tag, blob.slice(2)], { type: 'image/jpeg' });
 }
 const camStamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`; };
 
