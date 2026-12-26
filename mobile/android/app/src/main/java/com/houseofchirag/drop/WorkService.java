@@ -14,7 +14,8 @@ import android.os.PowerManager;
 
 /** Keeps the phone and Drop awake while files are moving, with a notification saying so */
 public final class WorkService extends Service {
-  private static final int ID = 2; private static boolean on; private static WorkService self; // self: running, with its notification up private static String text = "";
+  private static final int ID = 2; private static boolean on; private static String text = "";
+  private static WorkService self; // running, with its notification up
   private PowerManager.WakeLock cpu; private WifiManager.WifiLock wifi;
 
   static void show(Context c, String t) {
