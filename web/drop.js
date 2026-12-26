@@ -1664,59 +1664,106 @@ const loadScript = src => new Promise((res, rej) => {
   if (document.querySelector(`script[src="${src}"]`)) return res();
   const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s);
 });
-function stopScanner() { scanning = false; if (camStream) camStream.getTracks().forEach(t => t.stop()); camStream = null; $('scanner').hidden = true; }
+let scanCtl = null; // torch, zoom and tap to focus (camControls, in the camera section)
+function stopScanner() { scanning = false; if (camStream) camStream.getTracks().forEach(t => t.stop()); camStream = null; if (scanCtl) scanCtl.use(null); $('scanner').hidden = true; }
+// The phone's own QR reader, where there is one
+async function qrDetector() {
+  try {
+    if ('BarcodeDetector' in window && (!BarcodeDetector.getSupportedFormats || (await BarcodeDetector.getSupportedFormats()).includes('qr_code')))
+      return new BarcodeDetector({ formats: ['qr_code'] });
+  } catch (e) {}
+  return null;
+}
+// What to do with a code that was read: true if it was one of ours
+function scanUse(text) {
+  const o = parseInvite(text), g = !o && parseGet(text);
+  if (o) { stopScanner(); closeAdd(); useInvite(o); return true; }
+  if (g) { stopScanner(); closeAdd(); useGet(g); return true; } // a one-time link for files: get them
+  return false;
+}
+const notOurs = text => (/^https?:\/\//.test(text) && text.startsWith(location.origin) ? "That's the link to Drop itself, not a friend's code." : "That isn't a Drop code.");
 async function openScanner() {
   const msg = $('scanMsg');
   msg.textContent = "Point at your friend's Drop code";
   $('scanner').hidden = false;
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg.textContent = 'This browser has no camera access here. Ask your friend to send their link instead.'; return; }
-  try { camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); }
-  catch (e) {
-    try { camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); } // e.g. a laptop with only a front camera
-    catch (e2) { msg.textContent = 'Camera access is off. Allow the camera for this site, or ask your friend to send their link.'; return; }
-  }
-  if ($('scanner').hidden) { stopScanner(); return; } // closed while the camera was starting
+  if (!scanCtl) scanCtl = camControls({ stage: $('scanStage'), torch: $('scanTorch'), zoom: $('scanZoom') });
+  if (!camOk()) { msg.textContent = 'This browser has no camera access here. Scan from a photo, or ask your friend to send their link instead.'; return; }
+  let stream;
+  try { stream = await camOpen({ w: 1920, h: 1080 }); }
+  catch (e) { msg.textContent = camWhy(e) + ' Or scan from a photo, or ask your friend to send their link.'; return; }
+  if ($('scanner').hidden || document.hidden || camStream) { camStop(stream); return; } // closed while the camera was starting
+  camStream = stream;
   const cam = $('cam'); cam.srcObject = camStream; try { await cam.play(); } catch (e) {}
+  if (camStream !== stream) return;
+  scanCtl.use(stream);
   // The phone's own QR reader where there is one (fast), and jsQR as well: some phones have a
   // BarcodeDetector that never finds anything, and jsQR also reads light-on-dark codes.
-  let detector = null;
-  try {
-    if ('BarcodeDetector' in window && (!BarcodeDetector.getSupportedFormats || (await BarcodeDetector.getSupportedFormats()).includes('qr_code')))
-      detector = new BarcodeDetector({ formats: ['qr_code'] });
-  } catch (e) { detector = null; }
+  const detector = await qrDetector();
   let jsqr = false;
   try { await loadScript('/vendor/jsQR-1.4.0.js'); jsqr = !!window.jsQR; } catch (e) {}
+  if (camStream !== stream) return;
   if (!detector && !jsqr) { msg.textContent = "Couldn't load the scanner. Check your connection, or ask your friend to send their link."; return; }
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
   scanning = true;
-  let n = 0;
+  let n = 0, js = 0;
   const tick = async () => {
-    if (!scanning) return;
+    if (!scanning || camStream !== stream) return;
     let text = null;
     if (cam.readyState >= 2 && cam.videoWidth) {
       n++;
       if (detector) { try { const c = await detector.detect(cam); text = c[0] && c[0].rawValue; } catch (e) {} }
       if (!text && jsqr && (!detector || n % 2 === 0)) {
         try {
-          const s = Math.min(1, 800 / Math.max(cam.videoWidth, cam.videoHeight));
-          canvas.width = Math.round(cam.videoWidth * s); canvas.height = Math.round(cam.videoHeight * s);
-          ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
+          // The part in the frame (and a little round it), at full sharpness: small, so quick to read.
+          // Every third time the whole picture, for a code that isn't in the frame.
+          const vw = cam.videoWidth, vh = cam.videoHeight;
+          let x = 0, y = 0, w = vw, h = vh, most = 800;
+          if (js++ % 3 !== 2) {
+            const r = $('scanFrame').getBoundingClientRect(), pad = r.width * 0.12;
+            const a = camPoint(cam, r.left - pad, r.top - pad), b = camPoint(cam, r.right + pad, r.bottom + pad);
+            x = Math.max(0, a.x) * vw; y = Math.max(0, a.y) * vh; w = Math.min(1, b.x) * vw - x; h = Math.min(1, b.y) * vh - y;
+            most = 560;
+          }
+          const s = Math.min(1, most / Math.max(w, h));
+          canvas.width = Math.round(w * s); canvas.height = Math.round(h * s);
+          ctx.drawImage(cam, x, y, w, h, 0, 0, canvas.width, canvas.height);
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+          const px = js % 2 ? camSoften(img.data, img.width, img.height) : img.data; // softened every other time: sharp dots are hard to read
+          const code = window.jsQR(px, img.width, img.height, { inversionAttempts: 'attemptBoth' });
           text = code && code.data;
         } catch (e) {}
       }
     }
-    if (text && scanning) {
-      const o = parseInvite(text), g = !o && parseGet(text);
-      if (o) { stopScanner(); closeAdd(); useInvite(o); return; }
-      if (g) { stopScanner(); closeAdd(); useGet(g); return; } // a one-time link for files: get them
-      msg.textContent = /^https?:\/\//.test(text) && text.startsWith(location.origin) ? "That's the link to Drop itself, not a friend's code." : "That isn't a Drop code.";
+    if (text && scanning && camStream === stream) {
+      if (scanUse(text)) return;
+      msg.textContent = notOurs(text);
     }
-    setTimeout(tick, 100);
+    setTimeout(tick, 30);
   };
   tick();
 }
+// Scan from a photo: a screenshot of a friend's code, or a picture someone sent
+async function qrFromFile(file) {
+  const bmp = await createImageBitmap(file);
+  const detector = await qrDetector();
+  if (detector) { try { const c = await detector.detect(bmp); const hit = c.find(x => parseInvite(x.rawValue) || parseGet(x.rawValue)) || c[0]; if (hit && hit.rawValue) return hit.rawValue; } catch (e) {} }
+  await loadScript('/vendor/jsQR-1.4.0.js');
+  const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // a see-through PNG has a white page behind it
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  return qrFromPixels(window.jsQR, g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+}
+$('scanPhotoBtn').addEventListener('click', () => { $('scanPhoto').value = ''; $('scanPhoto').click(); });
+$('scanPhoto').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  let text = null, bad = '';
+  try { text = await qrFromFile(f); } catch (err) { bad = "Couldn't open that picture."; }
+  if (text && scanUse(text)) return;
+  toast(bad || (text ? notOurs(text) : "Couldn't find a Drop code in that picture."));
+  if ($('scanner').hidden) openScanner(); // the picker put Drop in the background, which closes the scanner
+});
 // The add-friend box is a pop-up the browser draws above everything, camera included: close it first
 $('scanBtn').addEventListener('click', () => { closeAdd(); openScanner(); });
 $('scanClose').addEventListener('click', stopScanner);
@@ -2129,6 +2176,8 @@ const ICONS = {
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   alert: '<path d="M12 7.5v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>',
+  camera: '<path d="M4 8a2 2 0 0 1 2-2h2l1.5-2.5h5L16 6h2a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/>',
+  torch: '<path d="M13 2.5 5 13.5h6l-1 8 8.5-11.5h-6.5z"/>',
   spark: '<path d="M12 3.5c.6 4.2 2.3 6 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5 4.2-.5 5.9-2.3 6.5-6.5z"/>',
 };
 const svgOf = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -3316,71 +3365,61 @@ let s2 = null; // { to, pages: [{ base: canvas, rot }], cur: { work, w, h, pts, 
 const s2dlg = $('scanner2');
 function openDocScanner(to) {
   $('s2Lock').checked = false; $('s2Pass').value = ''; $('s2Pass').hidden = true;
-  s2 = { to, pages: [], cur: null, look: pref('scanLook', 'clean'), sel: 0 };
+  s2 = { to, pages: [], cur: null, look: pref('scanLook', 'clean'), sel: 0, redo: null, phoneCam: false };
   s2Mode('none');
-  $('scanCam').value = ''; $('scanCam').click(); // straight to the camera
+  s2Shoot(); // straight to the camera: live in Drop, or the phone's own (camera section, below)
 }
 $('scanCam').addEventListener('change', async e => {
   const f = e.target.files && e.target.files[0];
   e.target.value = '';
-  if (!f || !s2) { if (s2 && !s2.pages.length) s2 = null; return; }
+  if (!f || !s2) { if (s2 && !s2.pages.length && !s2dlg.open) s2 = null; return; }
+  s2.phoneCam = true; // the next pages the same way
   try { await s2Load(f); } catch (err) { toast("Couldn't open that photo."); }
 });
 async function s2Load(file) {
+  const S = s2, cur = await s2Decode(file);
+  if (s2 !== S) return; // closed meanwhile
+  s2.cur = cur;
+  if (!s2dlg.open) { if (s2dlg.showModal) s2dlg.showModal(); else s2dlg.setAttribute('open', ''); }
+  s2Mode('adjust');
+}
+// A photo as a canvas to work on, with the page's corners found
+async function s2Decode(file) {
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmp = await createImageBitmap(file); }
   const k = Math.min(1, 2600 / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
   const work = document.createElement('canvas'); work.width = w; work.height = h;
   work.getContext('2d').drawImage(bmp, 0, 0, w, h);
-  s2.cur = { work, w, h, pts: s2Corners(work), rot: 0, view: null };
-  if (!s2dlg.open) { if (s2dlg.showModal) s2dlg.showModal(); else s2dlg.setAttribute('open', ''); }
-  s2Mode('adjust');
+  if (bmp.close) bmp.close();
+  return { work, w, h, pts: s2Corners(work), rot: 0, view: null, src: file };
 }
 function s2Mode(m) {
   if (!s2) return;
   s2.mode = m;
+  $('s2Live').hidden = m !== 'live'; $('s2LiveBtns').hidden = m !== 'live'; $('s2Phone').hidden = m !== 'live';
+  if (m === 'live') s2LiveStart(); else { s2LiveStop(); $('s2Torch').hidden = true; }
   $('s2Adjust').hidden = m !== 'adjust'; $('s2AdjustBtns').hidden = m !== 'adjust';
   $('s2Review').hidden = m !== 'review'; $('s2ReviewBtns').hidden = m !== 'review'; $('s2Looks').hidden = m !== 'review';
   $('s2LockRow').hidden = m !== 'review';
   const n = s2.pages.length;
-  $('scTitle').textContent = m === 'adjust' ? `Page ${n + 1}` : `Scan · ${n} ${n === 1 ? 'page' : 'pages'}`;
-  $('s2Sub').textContent = m === 'adjust' ? 'Drag the corners to the page\u2019s edges' : (s2.to === LINK ? 'Send makes a one-time link' : s2.to ? `Send goes to ${nameOf(s2.to)}` : 'Save it, or send it to someone');
+  $('scTitle').textContent = m !== 'review' ? `Page ${s2.redo != null ? s2.redo + 1 : n + 1}` : `Scan · ${n} ${n === 1 ? 'page' : 'pages'}`;
+  $('s2Sub').textContent = m === 'live' ? 'Scan a document' : m === 'adjust' ? 'Drag the corners to the page\u2019s edges' : (s2.to === LINK ? 'Send makes a one-time link' : s2.to ? `Send goes to ${nameOf(s2.to)}` : 'Save it, or send it to someone');
   if (m === 'adjust') requestAnimationFrame(s2Draw);
   if (m === 'review') s2Review();
 }
-// Corners: the biggest connected bright area (paper on a darker surface), its four extreme points
+// Corners: where the page is (pageFind, camera section), or a frame a little inside the photo.
+// .found says which.
 function s2Corners(work) {
-  const S = 360 / Math.max(work.width, work.height);
-  const W = Math.max(8, Math.round(work.width * S)), H = Math.max(8, Math.round(work.height * S));
+  const S = Math.min(1, 480 / Math.max(work.width, work.height)), W = Math.max(8, Math.round(work.width * S)), H = Math.max(8, Math.round(work.height * S));
   const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.filter = 'blur(1.5px)'; g.drawImage(work, 0, 0, W, H);
-  const px = g.getImageData(0, 0, W, H).data, N = W * H, gray = new Uint8Array(N), hist = new Array(256).fill(0);
-  for (let i = 0; i < N; i++) { const v = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8; gray[i] = v; hist[v]++; }
-  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
-  let sB = 0, wB = 0, best = 0, th = 128; // Otsu
-  for (let i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += i * hist[i];
-    const v = wB * wF * (sB / wB - (sum - sB) / wF) ** 2; if (v > best) { best = v; th = i; } }
-  const lab = new Int32Array(N).fill(-1), q = new Int32Array(N);
-  let bestId = -1, bestN = 0, id = 0;
-  for (let i = 0; i < N; i++) {
-    if (lab[i] !== -1 || gray[i] <= th) continue;
-    let head = 0, tail = 0, n = 0; q[tail++] = i; lab[i] = id;
-    while (head < tail) { const p = q[head++]; n++; const x = p % W, y = (p - x) / W;
-      if (x > 0 && lab[p - 1] === -1 && gray[p - 1] > th) { lab[p - 1] = id; q[tail++] = p - 1; }
-      if (x < W - 1 && lab[p + 1] === -1 && gray[p + 1] > th) { lab[p + 1] = id; q[tail++] = p + 1; }
-      if (y > 0 && lab[p - W] === -1 && gray[p - W] > th) { lab[p - W] = id; q[tail++] = p - W; }
-      if (y < H - 1 && lab[p + W] === -1 && gray[p + W] > th) { lab[p + W] = id; q[tail++] = p + W; } }
-    if (n > bestN) { bestN = n; bestId = id; } id++;
-  }
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(work, 0, 0, W, H);
+  const hit = pageFind(camGray(g.getImageData(0, 0, W, H).data, W * H), W, H);
   const mx = work.width * 0.08, my = work.height * 0.08;
-  if (bestId < 0 || bestN < N * 0.12 || bestN > N * 0.97)
-    return [{ x: mx, y: my }, { x: work.width - mx, y: my }, { x: work.width - mx, y: work.height - my }, { x: mx, y: work.height - my }];
-  let tl = [1e9], tr = [-1e9], br = [-1e9], bl = [1e9];
-  for (let i = 0; i < N; i++) { if (lab[i] !== bestId) continue; const x = i % W, y = (i - x) / W;
-    if (x + y < tl[0]) tl = [x + y, x, y]; if (x - y > tr[0]) tr = [x - y, x, y];
-    if (x + y > br[0]) br = [x + y, x, y]; if (x - y < bl[0]) bl = [x - y, x, y]; }
-  return [tl, tr, br, bl].map(p => ({ x: (p[1] + 0.5) / S, y: (p[2] + 0.5) / S }));
+  const pts = hit ? hit.pts.map(p => ({ x: (p.x + 0.5) / S, y: (p.y + 0.5) / S }))
+    : [{ x: mx, y: my }, { x: work.width - mx, y: my }, { x: work.width - mx, y: work.height - my }, { x: mx, y: work.height - my }];
+  pts.found = !!hit;
+  return pts;
 }
 function s2Draw() {
   const c = s2 && s2.cur; if (!c || s2.mode !== 'adjust') return;
@@ -3502,7 +3541,7 @@ async function s2Review() {
     const b = el('button', 's2-pg' + (i === s2.sel ? ' on' : '')); b.type = 'button';
     const im = el('img'); im.src = url; im.alt = 'Page ' + (i + 1);
     const del = el('button', 's2-del', '\u00d7'); del.type = 'button'; del.setAttribute('aria-label', 'Remove page ' + (i + 1));
-    del.addEventListener('click', e => { e.stopPropagation(); s2.pages.splice(i, 1); if (!s2.pages.length) { s2.cur = null; $('scanCam').click(); return; } s2Review(); });
+    del.addEventListener('click', e => { e.stopPropagation(); s2.pages.splice(i, 1); if (!s2.pages.length) { s2.cur = null; s2Shoot(); return; } s2Review(); });
     b.append(im, el('i', '', String(i + 1)), del);
     b.addEventListener('click', () => { s2.sel = i; s2Review(); });
     box.append(b);
@@ -3515,7 +3554,7 @@ $('s2Keep').addEventListener('click', () => {
   if (!s2 || !s2.cur) return;
   $('s2Keep').disabled = true;
   setTimeout(() => { // let the button show it's working; straightening a 12 MP photo takes a moment
-    try { s2.pages.push({ base: s2Straighten(s2.cur) }); s2.sel = s2.pages.length - 1; s2.cur = null; s2Mode('review'); }
+    try { s2Add(s2.cur); s2Mode('review'); }
     finally { $('s2Keep').disabled = false; }
   }, 30);
 });
@@ -3524,14 +3563,675 @@ $('s2Rotate').addEventListener('click', () => {
   c.rot = ((c.rot || 0) + 1) % 4;
   toast(c.rot ? `The page will be turned ${c.rot * 90}\u00b0` : 'Not turned');
 });
-$('s2Retake').addEventListener('click', () => { $('scanCam').click(); });
-$('s2More').addEventListener('click', () => { $('scanCam').click(); });
+$('s2Retake').addEventListener('click', () => s2Shoot());
+$('s2More').addEventListener('click', () => s2Shoot());
 $('s2Close').addEventListener('click', () => {
-  if (s2 && s2.mode === 'adjust' && s2.pages.length) { s2.cur = null; s2Mode('review'); return; } // back from a new page to the pages
+  if (s2 && s2.mode !== 'review' && s2.pages.length) { s2.cur = null; s2.redo = null; s2Mode('review'); return; } // back from a new page to the pages
   if (s2 && s2.pages.length && !confirm('Throw away this scan?')) return;
   s2dlg.close();
 });
 s2dlg.addEventListener('close', () => { s2Urls.forEach(u => URL.revokeObjectURL(u)); s2Urls = []; s2 = null; });
+
+// ================================================================ camera (live scanner, QR, Drop camera)
+// [cam-pure:start] Plain functions with no DOM, so tools/test-camera.mjs can run them in Node.
+// Gray from RGBA pixels (the same weights as the scanner's looks)
+function camGray(px, n) {
+  const g = new Uint8Array(n);
+  for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
+  return g;
+}
+// Find a page in a small gray picture (about 200 to 500 px across). Straight edges are found with a
+// Hough transform (each edge pixel votes only near its own gradient direction, so it's cheap), then
+// every set of four lines that makes a big convex four-sided shape is scored by how much of each side
+// is a real edge with the same light-to-dark direction all round (paper on a table). The biggest
+// bright shape (as the photo scanner always did) is scored the same way, in case no lines are clear.
+// Returns { pts: [tl, tr, br, bl] as {x, y} in this picture's pixels, score 0..1 } or null.
+function pageFind(gray, W, H) {
+  const N = W * H;
+  if (W < 16 || H < 16) return null;
+  const sm = camSmooth(gray, W, H), e = camSobel(sm, W, H), lines = camLines(e, W, H);
+  // How well a four-sided shape sits on real edges: along each side, the picture just inside and just
+  // outside must differ, and the same way round on all four sides
+  const at = (x, y) => { x = x < 0 ? 0 : x > W - 1 ? W - 1 : x; y = y < 0 ? 0 : y > H - 1 ? H - 1 : y; return sm[(y | 0) * W + (x | 0)]; };
+  const off = Math.max(2, Math.round(Math.min(W, H) / 80)), T = 10;
+  function support(P) {
+    // centre, to know which side is inside
+    const cx = (P[0].x + P[1].x + P[2].x + P[3].x) / 4, cy = (P[0].y + P[1].y + P[2].y + P[3].y) / 4;
+    let pos = 0, neg = 0, minPos = 1, minNeg = 1;
+    for (let k = 0; k < 4; k++) {
+      const p = P[k], q = P[(k + 1) % 4], dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy) || 1;
+      let nx = -dy / len, ny = dx / len;
+      if ((cx - p.x) * nx + (cy - p.y) * ny < 0) { nx = -nx; ny = -ny; }
+      const S = 24; let sp = 0, sn2 = 0;
+      for (let s = 0; s < S; s++) {
+        const f = 0.1 + 0.8 * (s + 0.5) / S, x = p.x + dx * f, y = p.y + dy * f;
+        const d = at(x + nx * off, y + ny * off) - at(x - nx * off, y - ny * off);
+        if (d > T) sp++; else if (d < -T) sn2++;
+      }
+      sp /= S; sn2 /= S; pos += sp; neg += sn2; minPos = Math.min(minPos, sp); minNeg = Math.min(minNeg, sn2);
+    }
+    // the weakest side counts double: three good sides and a made-up fourth isn't a page
+    return Math.max((pos / 4 + minPos) / 2, (neg / 4 + minNeg) / 2);
+  }
+  const area = P => { let s = 0; for (let k = 0; k < 4; k++) { const p = P[k], q = P[(k + 1) % 4]; s += p.x * q.y - q.x * p.y; } return Math.abs(s) / 2; };
+  const convex = P => { let sg = 0; for (let k = 0; k < 4; k++) { const p = P[k], q = P[(k + 1) % 4], r = P[(k + 2) % 4];
+    const z = (q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x); if (Math.abs(z) < 1e-6) return false; const s = Math.sign(z); if (!sg) sg = s; else if (s !== sg) return false; } return true; };
+  const cross = (l, m) => { const d = l.c * m.s - l.s * m.c; if (Math.abs(d) < 1e-6) return null; return { x: (l.r * m.s - m.r * l.s) / d, y: (l.c * m.r - m.c * l.r) / d }; };
+  const angDiff = (l, m) => { const d = Math.abs(l.th - m.th); return Math.min(d, Math.PI - d); };
+  const inside = p => p.x > -W * 0.03 && p.x < W * 1.03 && p.y > -H * 0.03 && p.y < H * 1.03;
+  let best = null;
+  const consider = (P, bonus = 0) => {
+    const ar = area(P) / N; if (ar < 0.1 || ar > 0.995 || !convex(P)) return;
+    // no corner squeezed to a sliver (an angle under about 35 degrees)
+    for (let k = 0; k < 4; k++) { const p = P[(k + 3) % 4], q = P[k], r = P[(k + 1) % 4];
+      const ax = p.x - q.x, ay = p.y - q.y, bx = r.x - q.x, by = r.y - q.y;
+      const cosA = (ax * bx + ay * by) / ((Math.hypot(ax, ay) * Math.hypot(bx, by)) || 1); if (cosA > 0.82) return; }
+    const sup = support(P); if (sup < 0.45) return;
+    const score = sup * (0.75 + 0.25 * Math.sqrt(ar)) + bonus;
+    if (!best || score > best.score) best = { pts: P, score, sup };
+  };
+  const pairs = [];
+  for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+    const l = lines[i], m = lines[j]; if (angDiff(l, m) > 0.6) continue;
+    // far enough apart, measured from the picture's centre
+    const dl = W / 2 * l.c + H / 2 * l.s - l.r, fx = W / 2 - dl * l.c, fy = H / 2 - dl * l.s;
+    if (Math.abs(fx * m.c + fy * m.s - m.r) < Math.min(W, H) * 0.2) continue;
+    pairs.push([l, m]);
+  }
+  for (let i = 0; i < pairs.length; i++) for (let j = i + 1; j < pairs.length; j++) {
+    const [a1, b1] = pairs[i], [c1, d1] = pairs[j];
+    if (Math.min(angDiff(a1, c1), angDiff(a1, d1), angDiff(b1, c1), angDiff(b1, d1)) < 0.6) continue;
+    const P = [cross(a1, c1), cross(c1, b1), cross(b1, d1), cross(d1, a1)];
+    if (P.some(p => !p || !inside(p))) continue;
+    consider(s2Order(P.map(p => ({ x: Math.max(0, Math.min(W - 1, p.x)), y: Math.max(0, Math.min(H - 1, p.y)) }))));
+  }
+  const blob = pageBlob(sm, W, H);
+  if (blob) consider(blob, -0.04); // lines first when they're about as good
+  if (!best || best.sup < 0.55) return null;
+  return { pts: best.pts, score: Math.min(1, best.score) };
+}
+// Smooth (two 3x3 box passes, close to a Gaussian): paper texture and small text mostly go away
+function camSmooth(gray, W, H) {
+  const a = new Uint8Array(gray), b = new Uint8Array(W * H);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < H; y++) { const o = y * W; b[o] = a[o]; b[o + W - 1] = a[o + W - 1];
+      for (let x = 1; x < W - 1; x++) b[o + x] = (a[o + x - 1] + a[o + x] + a[o + x + 1]) * 0.3334; }
+    for (let x = 0; x < W; x++) { a[x] = b[x]; a[(H - 1) * W + x] = b[(H - 1) * W + x]; }
+    for (let y = 1; y < H - 1; y++) { const o = y * W; for (let x = 0; x < W; x++) a[o + x] = (b[o + x - W] + b[o + x] + b[o + x + W]) * 0.3334; }
+  }
+  return a;
+}
+// Sobel: each pixel's edge strength and direction; the edge pixels are the strongest 12% or so
+function camSobel(sm, W, H) {
+  const N = W * H, mag = new Float32Array(N), gx = new Float32Array(N), gy = new Float32Array(N), hist = new Uint32Array(256);
+  for (let y = 1; y < H - 1; y++) {
+    let i = y * W + 1;
+    for (let x = 1; x < W - 1; x++, i++) {
+      const p = sm[i - W - 1], q = sm[i - W + 1], u = sm[i + W - 1], v = sm[i + W + 1];
+      const dx = (q + 2 * sm[i + 1] + v) - (p + 2 * sm[i - 1] + u), dy = (u + 2 * sm[i + W] + v) - (p + 2 * sm[i - W] + q);
+      const m = Math.sqrt(dx * dx + dy * dy);
+      mag[i] = m; gx[i] = dx; gy[i] = dy; hist[m > 1020 ? 255 : (m / 4) | 0]++;
+    }
+  }
+  let th = 0, acc = 0; const want = N * 0.88;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= want) { th = v * 4; break; } }
+  th = Math.max(th, 28);
+  let n = 0; for (let i = 0; i < N; i++) if (mag[i] >= th) n++;
+  const idx = new Int32Array(n); n = 0; for (let i = 0; i < N; i++) if (mag[i] >= th) idx[n++] = i;
+  return { idx, gx, gy };
+}
+// Straight lines through the edge pixels: a Hough transform (2-degree steps; each pixel votes only
+// near its own direction, so it's cheap), its strongest peaks, each then fitted exactly to its pixels
+function camLines(e, W, H) {
+  const NT = 90, D = Math.ceil(Math.hypot(W, H)), NR = 2 * D + 1, acc = new Uint16Array(NT * NR), { idx, gx, gy } = e;
+  const cs = new Float32Array(NT), sn = new Float32Array(NT), ang = new Float32Array(idx.length);
+  for (let t = 0; t < NT; t++) { cs[t] = Math.cos(t * Math.PI / NT); sn[t] = Math.sin(t * Math.PI / NT); }
+  for (let k = 0; k < idx.length; k++) {
+    const i = idx[k], x = i % W, y = (i - x) / W;
+    let phi = Math.atan2(gy[i], gx[i]); if (phi < 0) phi += Math.PI; if (phi >= Math.PI) phi -= Math.PI;
+    ang[k] = phi;
+    const tc = Math.round(phi / Math.PI * NT);
+    for (let d = -3; d <= 3; d++) {
+      const t = (tc + d + NT) % NT, ri = Math.round(x * cs[t] + y * sn[t]) + D, j = t * NR + ri;
+      if (acc[j] < 65535) acc[j]++;
+    }
+  }
+  const minV = Math.max(12, Math.round(Math.min(W, H) * 0.18)), peaks = [];
+  for (let t = 0; t < NT; t++) for (let r = 3; r < NR - 3; r++) {
+    const v = acc[t * NR + r]; if (v < minV) continue;
+    let isMax = true;
+    for (let dt = -2; dt <= 2 && isMax; dt++) {
+      let tt = t + dt, flip = false; if (tt < 0) { tt += NT; flip = true; } else if (tt >= NT) { tt -= NT; flip = true; }
+      for (let dr = -3; dr <= 3; dr++) {
+        if (!dt && !dr) continue;
+        const rr = flip ? 2 * D - (r + dr) : r + dr, u = acc[tt * NR + rr];
+        if (u > v || (u === v && tt * NR + rr < t * NR + r)) { isMax = false; break; }
+      }
+    }
+    if (isMax) peaks.push({ t, r: r - D, v });
+  }
+  peaks.sort((p, q) => q.v - p.v);
+  const lines = [];
+  for (const p of peaks) {
+    const th = p.t * Math.PI / NT;
+    if (lines.some(m => { let d = Math.abs(m.th - th), rr = p.r; if (d > Math.PI / 2) { d = Math.PI - d; rr = -rr; } return d < 0.12 && Math.abs(m.r - rr) < 6; })) continue;
+    lines.push({ th, r: p.r });
+    if (lines.length >= 12) break;
+  }
+  return lines.map(l => camFit(l.th, l.r, idx, ang, W));
+}
+// Fit a line exactly (least squares, both ways) to the edge pixels near it that point its way
+function camFit(th, r, idx, ang, W) {
+  let c = Math.cos(th), s = Math.sin(th);
+  for (let it = 0; it < 2; it++) {
+    let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+    for (let k = 0; k < idx.length; k++) {
+      let da = Math.abs(ang[k] - th); if (da > Math.PI / 2) da = Math.PI - da;
+      if (da > 0.2) continue;
+      const i = idx[k], x = i % W, y = (i - x) / W;
+      if (Math.abs(x * c + y * s - r) > 2) continue;
+      n++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+    }
+    if (n < 12) break;
+    const mx = sx / n, my = sy / n, a = sxx / n - mx * mx, b = sxy / n - mx * my, d = syy / n - my * my;
+    const lam = (a + d) / 2 - Math.sqrt(((a - d) / 2) ** 2 + b * b); // the smaller spread: across the line
+    let nx = b, ny = lam - a; if (Math.abs(nx) + Math.abs(ny) < 1e-9) { nx = lam - d; ny = b; }
+    const len = Math.hypot(nx, ny); if (!len) break;
+    nx /= len; ny /= len;
+    let t2 = Math.atan2(ny, nx); if (t2 < 0) { t2 += Math.PI; nx = -nx; ny = -ny; } if (t2 >= Math.PI) { t2 -= Math.PI; nx = -nx; ny = -ny; }
+    th = t2; c = nx; s = ny; r = mx * c + my * s;
+  }
+  return { th, r, c, s };
+}
+// The biggest connected bright area (Otsu threshold) and its four extreme points
+function pageBlob(gray, W, H) {
+  const N = W * H, hist = new Array(256).fill(0);
+  for (let i = 0; i < N; i++) hist[gray[i]]++;
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, best = 0, th = 128;
+  for (let i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += i * hist[i];
+    const v = wB * wF * (sB / wB - (sum - sB) / wF) ** 2; if (v > best) { best = v; th = i; } }
+  const lab = new Int32Array(N).fill(-1), q = new Int32Array(N);
+  let bestId = -1, bestN = 0, id = 0;
+  for (let i = 0; i < N; i++) {
+    if (lab[i] !== -1 || gray[i] <= th) continue;
+    let head = 0, tail = 0, n = 0; q[tail++] = i; lab[i] = id;
+    while (head < tail) { const p = q[head++]; n++; const x = p % W, y = (p - x) / W;
+      if (x > 0 && lab[p - 1] === -1 && gray[p - 1] > th) { lab[p - 1] = id; q[tail++] = p - 1; }
+      if (x < W - 1 && lab[p + 1] === -1 && gray[p + 1] > th) { lab[p + 1] = id; q[tail++] = p + 1; }
+      if (y > 0 && lab[p - W] === -1 && gray[p - W] > th) { lab[p - W] = id; q[tail++] = p - W; }
+      if (y < H - 1 && lab[p + W] === -1 && gray[p + W] > th) { lab[p + W] = id; q[tail++] = p + W; } }
+    if (n > bestN) { bestN = n; bestId = id; } id++;
+  }
+  if (bestId < 0 || bestN < N * 0.1 || bestN > N * 0.97) return null;
+  let tl = [1e9], tr = [-1e9], br = [-1e9], bl = [1e9];
+  for (let i = 0; i < N; i++) { if (lab[i] !== bestId) continue; const x = i % W, y = (i - x) / W;
+    if (x + y < tl[0]) tl = [x + y, x, y]; if (x - y > tr[0]) tr = [x - y, x, y];
+    if (x + y > br[0]) br = [x + y, x, y]; if (x - y < bl[0]) bl = [x - y, x, y]; }
+  return [tl, tr, br, bl].map(p => ({ x: p[1], y: p[2] }));
+}
+// Has the page stayed put? Corners (as fractions of the picture) all within tol of the last ones
+function pageSame(a, b, tol = 0.02) {
+  if (!a || !b) return false;
+  for (let k = 0; k < 4; k++) if (Math.hypot(a[k].x - b[k].x, a[k].y - b[k].y) > tol) return false;
+  return true;
+}
+// How much two small gray pictures differ (0..255 on average): a moving phone gives a big number
+function camMotion(a, b) {
+  if (!a || !b || a.length !== b.length) return 255;
+  let s = 0; for (let i = 0; i < a.length; i += 3) s += Math.abs(a[i] - b[i]);
+  return s / Math.ceil(a.length / 3);
+}
+// Soften a picture (gray, three 3x3 averages: a blur of about 1.4 px). Drop's codes are drawn as round
+// dots, which jsQR often misses when they're sharp and nearly always reads once they run together.
+function camSoften(px, w, h) {
+  let a = camGray(px, w * h), b = new Uint8Array(a);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++)
+      b[i] = (a[i - w - 1] + a[i - w] + a[i - w + 1] + a[i - 1] + a[i] + a[i + 1] + a[i + w - 1] + a[i + w] + a[i + w + 1]) / 9;
+    [a, b] = [b, a];
+  }
+  const o = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0, j = 0; i < a.length; i++, j += 4) { o[j] = o[j + 1] = o[j + 2] = a[i]; o[j + 3] = 255; }
+  return o;
+}
+// Read a QR code in a still picture (RGBA pixels) with jsQR: the whole picture at a couple of sizes,
+// then the middle, since a screenshot's code is usually small and in the middle. null if none.
+function qrFromPixels(jsQR, px, W, H) {
+  const shrink = (k, x0, y0, w0, h0) => { // box-average a region down by k (1 = a plain copy)
+    const w = Math.max(1, Math.floor(w0 / k)), h = Math.max(1, Math.floor(h0 / k)), o = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let r = 0, g = 0, b = 0, n = 0;
+      const ya = y0 + Math.floor(y * k), yb = Math.min(y0 + h0, y0 + Math.floor((y + 1) * k)) || ya + 1;
+      const xa = x0 + Math.floor(x * k), xb = Math.min(x0 + w0, x0 + Math.floor((x + 1) * k)) || xa + 1;
+      for (let yy = ya; yy < Math.max(yb, ya + 1); yy++) for (let xx = xa; xx < Math.max(xb, xa + 1); xx++) { const j = (yy * W + xx) * 4; r += px[j]; g += px[j + 1]; b += px[j + 2]; n++; }
+      const j = (y * w + x) * 4; o[j] = r / n; o[j + 1] = g / n; o[j + 2] = b / n; o[j + 3] = 255;
+    }
+    return { o, w, h };
+  };
+  // A few sizes, softened and plain
+  const L = Math.max(W, H), m = Math.round(Math.min(W, H) * 0.7), tries = [], seen = new Set();
+  const add = (side, x, y, w, h) => { const k = Math.max(1, Math.max(w, h) / side), key = w + '/' + k; if (!seen.has(key)) { seen.add(key); tries.push([k, x, y, w, h]); } };
+  add(640, 0, 0, W, H);
+  if (L > 700) add(700, (W - m) >> 1, (H - m) >> 1, m, m); // the middle square
+  add(800, 0, 0, W, H); for (const s of [420, 520, 360, 1400]) add(s, 0, 0, W, H);
+  for (const [k, x0, y0, w0, h0] of tries) {
+    const { o, w, h } = shrink(k, x0, y0, w0, h0);
+    for (const soft of [true, false]) {
+      try { const r = jsQR(soft ? camSoften(o, w, h) : o, w, h, { inversionAttempts: 'attemptBoth' }); if (r && r.data) return r.data; } catch (e) {}
+    }
+  }
+  return null;
+}
+// [cam-pure:end]
+
+// ---- Shared by the three camera views: open, stop, torch, zoom, tap to focus, take a still
+const camOk = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const camStop = stream => { if (stream) stream.getTracks().forEach(t => t.stop()); };
+async function camOpen({ facing = 'environment', w = 1920, h = 1080, audio = false } = {}) {
+  const video = { facingMode: { ideal: facing }, width: { ideal: w }, height: { ideal: h } };
+  try { return await navigator.mediaDevices.getUserMedia({ video, audio }); }
+  catch (e) {
+    if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e;
+    return navigator.mediaDevices.getUserMedia({ video: true, audio }); // a camera that dislikes the sizes asked for
+  }
+}
+// Why the camera didn't open, in plain words
+function camWhy(e) {
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Camera access is off. Allow the camera for this site in your browser\u2019s settings, then try again.';
+  if (n === 'NotFoundError') return 'No camera found on this device.';
+  if (n === 'NotReadableError' || n === 'AbortError') return 'Another app is using the camera. Close it, then try again.';
+  return 'The camera didn\u2019t start. Try again.';
+}
+// Torch, zoom (buttons and pinch) and tap to focus, for one view. Each control only shows where the
+// phone's camera offers it. use(stream) after opening, use(null) after stopping.
+function camControls({ stage, torch, zoom }) {
+  let track = null, caps = {}, on = false, z = 1, sending = false, again = false;
+  // Everything goes in one request each time: a new request replaces the last one, torch included
+  async function apply(extra) {
+    if (!track) return false;
+    if (sending && !extra) { again = true; return true; } // pinching: only the newest zoom matters
+    const t = track, want = { ...(caps.torch ? { torch: on } : {}), ...(caps.zoom ? { zoom: z } : {}), ...extra };
+    sending = true;
+    let ok = true;
+    try { await t.applyConstraints({ advanced: [want] }); } catch (e) { ok = false; }
+    sending = false;
+    if (again) { again = false; apply(); }
+    return ok;
+  }
+  const base = () => (caps.zoom.min <= 1 && caps.zoom.max >= 1 ? 1 : caps.zoom.min); // what "1x" is on this camera
+  const marks = () => { if (zoom) zoom.querySelectorAll('button').forEach(b => b.classList.toggle('on', Math.abs(b.z - z) < 0.05 * z)); };
+  const setZoom = v => { z = Math.max(caps.zoom.min, Math.min(caps.zoom.max, v)); marks(); apply(); };
+  function show() {
+    caps = {}; try { caps = (track && track.getCapabilities && track.getCapabilities()) || {}; } catch (e) {}
+    if (caps.zoom && !(caps.zoom.max > caps.zoom.min)) caps.zoom = null;
+    if (torch) { torch.hidden = !caps.torch; torch.classList.toggle('on', on); torch.setAttribute('aria-pressed', on); }
+    if (!zoom) return;
+    zoom.textContent = ''; zoom.hidden = !caps.zoom;
+    if (!caps.zoom) return;
+    const b1 = base(), steps = [1, 2, 3, 5].filter(k => k * b1 <= caps.zoom.max).slice(0, 4).map(k => k * b1);
+    if (caps.zoom.min < b1 * 0.95) steps.unshift(caps.zoom.min);
+    for (const v of steps) {
+      const b = el('button', '', `${Math.round(v / b1 * 10) / 10}\u00d7`); b.type = 'button'; b.z = v;
+      b.addEventListener('click', () => { tap(); setZoom(v); }); zoom.append(b);
+    }
+    marks();
+  }
+  if (torch) torch.addEventListener('click', async () => {
+    on = !on; torch.classList.toggle('on', on); torch.setAttribute('aria-pressed', on);
+    if (!(await apply({}))) { on = false; torch.classList.remove('on'); torch.setAttribute('aria-pressed', false); toast('Can\u2019t turn the light on right now.'); }
+  });
+  async function focusAt(e) {
+    const v = stage.querySelector('video'), sup = navigator.mediaDevices.getSupportedConstraints ? navigator.mediaDevices.getSupportedConstraints() : {};
+    const modes = caps.focusMode || [], mode = ['single-shot', 'continuous'].find(m => modes.includes(m));
+    if (!track || !mode || !v.videoWidth) return;
+    const p = camPoint(v, e.clientX, e.clientY);
+    if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return;
+    const ring = el('i', 'cam-ring'), r = stage.getBoundingClientRect();
+    ring.style.left = e.clientX - r.left + 'px'; ring.style.top = e.clientY - r.top + 'px';
+    stage.append(ring); setTimeout(() => ring.remove(), 900);
+    await apply({ focusMode: mode, ...(sup.pointsOfInterest ? { pointsOfInterest: [p] } : {}) });
+  }
+  const pts = new Map(); let pinch = null, down = null;
+  stage.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    pts.set(e.pointerId, e); down = pts.size === 1 ? { x: e.clientX, y: e.clientY, at: Date.now() } : null;
+    if (pts.size === 2 && caps.zoom) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, z }; }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, e);
+    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; setZoom(pinch.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d); }
+  });
+  const up = e => {
+    if (!pts.delete(e.pointerId)) return;
+    if (pts.size < 2) pinch = null;
+    if (e.type === 'pointerup' && down && Date.now() - down.at < 350 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12) focusAt(e);
+    down = null;
+  };
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) stage.addEventListener(n, up);
+  return {
+    use(stream) {
+      track = stream ? stream.getVideoTracks()[0] : null; on = false; z = 1; pts.clear(); pinch = null;
+      show(); if (caps.zoom) { z = base(); marks(); }
+      const t = track; if (t) setTimeout(() => { if (track === t && !on && (!caps.torch || !caps.zoom)) show(); }, 700); // some phones report these late
+    },
+    refresh: () => { if (on) apply(); }, // taking a still can switch the torch off
+  };
+}
+// How a video sits in its box: { s: scale, ox, oy }, for object-fit contain or cover
+function camFitBox(v) {
+  const r = v.getBoundingClientRect(), cover = getComputedStyle(v).objectFit === 'cover';
+  const s = Math[cover ? 'max' : 'min'](r.width / v.videoWidth, r.height / v.videoHeight);
+  return { r, s, ox: (r.width - v.videoWidth * s) / 2, oy: (r.height - v.videoHeight * s) / 2 };
+}
+// A point on the screen as fractions of the video picture
+function camPoint(v, x, y) {
+  const b = camFitBox(v);
+  return { x: (x - b.r.left - b.ox) / (v.videoWidth * b.s), y: (y - b.r.top - b.oy) / (v.videoHeight * b.s) };
+}
+// A still at the best size there is: the camera's own photo (Android), or a full-size video frame (iPhone)
+async function camStill(stream, video) {
+  const track = stream.getVideoTracks()[0];
+  if ('ImageCapture' in window && track && track.readyState === 'live') {
+    try {
+      const ic = new ImageCapture(track), px = video.videoWidth * video.videoHeight;
+      let size = null;
+      try { const c = await ic.getPhotoCapabilities(); if (c.imageWidth && c.imageHeight && c.imageWidth.max) size = { imageWidth: c.imageWidth.max, imageHeight: c.imageHeight.max }; } catch (e) {}
+      if (!size || size.imageWidth * size.imageHeight >= px) {
+        const blob = await Promise.race([ic.takePhoto(size || undefined).catch(() => ic.takePhoto()), sleep(5000).then(() => null)]);
+        if (blob && blob.size) return blob;
+      }
+    } catch (e) { /* this camera can't: use the video frame */ }
+  }
+  if (!video.videoWidth) throw new Error('no picture');
+  const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight;
+  c.getContext('2d').drawImage(video, 0, 0);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
+  c.width = c.height = 0; // iPhones are short of canvas memory: give it back now
+  if (!blob) throw new Error('no picture');
+  return blob;
+}
+const camStamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`; };
+
+// ---- Document scanner, live: the page's edges drawn as you aim, the photo taken by itself once the
+// page holds still (or with the shutter), page after page. A page whose edges are clear is kept
+// straight away (Corners in the review changes them); otherwise the usual corner step opens.
+let live = null; // { stream, timer, busy, ... } while the camera is on
+const liveCtl = camControls({ stage: $('s2Live'), torch: $('s2Torch'), zoom: $('s2Zoom') });
+// Take the next page: live, or with the phone's own camera app where live can't work or wasn't wanted
+function s2Shoot() {
+  if (!s2) return;
+  if (!camOk() || s2.phoneCam) { s2LiveStop(); $('scanCam').value = ''; $('scanCam').click(); return; }
+  if (!s2dlg.open) { if (s2dlg.showModal) s2dlg.showModal(); else s2dlg.setAttribute('open', ''); }
+  s2Mode('live');
+}
+function s2LiveStop() {
+  if (!live) return;
+  clearTimeout(live.timer); camStop(live.stream); live = null;
+  liveCtl.use(null); $('s2Video').srcObject = null;
+}
+function s2LiveSay(text) { // instead of the picture: what's wrong and what to do
+  $('s2LiveMsg').hidden = !text; $('s2LiveText').textContent = text || ''; $('s2Shutter').disabled = !!text;
+}
+async function s2LiveStart() {
+  s2LiveStop();
+  const me2 = live = { stream: null, timer: 0, busy: false, last: null, anchor: null, since: 0, armed: true, shown: null, taken: null, tookAt: 0, changes: 0 };
+  s2LiveSay(''); s2LiveBar(); $('s2Hint').textContent = 'Starting the camera\u2026';
+  let stream;
+  // iPhone has no separate photo mode for web pages, so there the video itself must be as big as it gets
+  const big = !('ImageCapture' in window);
+  try { stream = await camOpen({ w: big ? 4096 : 1920, h: big ? 3072 : 1440 }); }
+  catch (e) { if (live === me2) { live = null; s2LiveSay(camWhy(e)); $('s2Hint').textContent = ''; } return; }
+  if (live !== me2) { camStop(stream); return; } // closed while the camera was starting
+  me2.stream = stream;
+  const v = $('s2Video'); v.srcObject = stream; try { await v.play(); } catch (e) {}
+  if (live !== me2) return;
+  liveCtl.use(stream);
+  s2LiveTick(me2);
+}
+const s2Small = document.createElement('canvas');
+function s2LiveTick(L) {
+  if (live !== L) return;
+  const v = $('s2Video'), t0 = performance.now();
+  if (!L.busy && v.readyState >= 2 && v.videoWidth) {
+    const k = 240 / Math.max(v.videoWidth, v.videoHeight), W = Math.round(v.videoWidth * k), H = Math.round(v.videoHeight * k);
+    if (s2Small.width !== W || s2Small.height !== H) { s2Small.width = W; s2Small.height = H; }
+    const g = s2Small.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, W, H);
+    const gray = camGray(g.getImageData(0, 0, W, H).data, W * H), hit = pageFind(gray, W, H);
+    const pts = hit && hit.pts.map(p => ({ x: (p.x + 0.5) / W, y: (p.y + 0.5) / H }));
+    const moved = L.last ? camMotion(gray, L.last) : 0; L.last = gray;
+    const whole = pts && pts.every(p => p.x > 0.01 && p.x < 0.99 && p.y > 0.01 && p.y < 0.99);
+    // After a photo, wait for the page to be turned or moved before taking the next one
+    // (for a few looks in a row: the light or focus settling after a photo isn't a new page)
+    const now = performance.now();
+    if (!L.armed && now - L.tookAt > 600) {
+      L.changes = !pts || moved > 9 || (L.taken && !pageSame(pts, L.taken, 0.08)) ? L.changes + 1 : 0;
+      if (L.changes > 2) L.armed = true;
+    }
+    if (!whole || hit.score < 0.7 || moved > 6 || !pageSame(pts, L.anchor, 0.025)) { L.anchor = whole ? pts : null; L.since = now; }
+    const auto = pref('scanAuto', true), still = L.anchor ? now - L.since : 0;
+    $('s2Hint').textContent = !L.armed ? 'Got it. Turn the page, or tap Done'
+      : !pts ? 'Point at the page, with all four corners in view'
+      : !whole ? 'Move back a little: all four corners in view'
+      : auto ? (still > 250 ? 'Hold still\u2026' : 'Hold it steady') : 'Tap the button to take it';
+    L.shown = pts && L.shown ? pts.map((p, i) => ({ x: (p.x + L.shown[i].x) / 2, y: (p.y + L.shown[i].y) / 2 })) : pts;
+    s2LiveDraw(L.shown, L.armed && still > 250);
+    if (auto && L.armed && still > 900) s2Snap(pts);
+  }
+  L.timer = setTimeout(() => s2LiveTick(L), Math.max(70, (performance.now() - t0) * 2)); // two thirds of the time free for the picture
+}
+function s2LiveDraw(pts, steady) {
+  const v = $('s2Video'), cv = $('s2Over'), b = camFitBox(v), dpr = Math.min(2, devicePixelRatio || 1);
+  const w = Math.round(b.r.width * dpr), h = Math.round(b.r.height * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, b.r.width, b.r.height);
+  if (!pts) return;
+  g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](b.ox + p.x * v.videoWidth * b.s, b.oy + p.y * v.videoHeight * b.s)); g.closePath();
+  g.fillStyle = steady ? 'rgba(164,114,255,.32)' : 'rgba(164,114,255,.14)'; g.fill();
+  g.strokeStyle = '#A472FF'; g.lineWidth = steady ? 5 : 3; g.lineJoin = 'round'; g.stroke();
+}
+async function s2Snap(seen) {
+  const L = live, S = s2; if (!L || !L.stream || L.busy) return;
+  L.busy = true; $('s2Shutter').disabled = true; tap();
+  const f = $('s2Flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  try {
+    const blob = await camStill(L.stream, $('s2Video'));
+    if (live !== L || s2 !== S) return;
+    liveCtl.refresh();
+    const cur = await s2Decode(blob);
+    if (live !== L || s2 !== S) return;
+    if (!cur.pts.found) { // no clear edges: set the corners by hand
+      S.cur = cur; s2Mode('adjust'); return;
+    }
+    await sleep(20); // let the flash show before the straightening
+    if (live !== L || s2 !== S) return;
+    L.taken = seen || L.shown; L.armed = false; L.tookAt = performance.now(); L.changes = 0; L.anchor = null; L.last = null;
+    if (s2Add(cur)) s2LiveBar(); else s2Mode('review'); // (a retaken page goes back to the review)
+  } catch (e) { if (live === L) toast('Couldn\u2019t take that photo. Try again.'); }
+  finally { L.busy = false; if (live === L) $('s2Shutter').disabled = false; }
+}
+// Keep a page: a new one at the end (true), or in place of the one being redone (false)
+function s2Add(cur) {
+  const page = { base: s2Straighten(cur), src: cur.src, pts: cur.pts, rot: cur.rot || 0 }, i = s2.redo;
+  s2.redo = null; s2.cur = null;
+  if (i != null && s2.pages[i]) { s2.pages[i] = page; s2.sel = i; return false; }
+  s2.pages.push(page); s2.sel = s2.pages.length - 1;
+  return true;
+}
+function s2LiveBar() {
+  const n = s2 ? s2.pages.length : 0, auto = pref('scanAuto', true);
+  $('s2Done').hidden = !n; $('s2DoneN').textContent = `Done \u00b7 ${n}`;
+  $('s2Auto').textContent = auto ? 'Auto on' : 'Auto off'; $('s2Auto').classList.toggle('on', auto); $('s2Auto').setAttribute('aria-pressed', auto);
+  $('scTitle').textContent = `Page ${s2 && s2.redo != null ? s2.redo + 1 : n + 1}`;
+}
+$('s2Shutter').addEventListener('click', () => s2Snap(null));
+$('s2Auto').addEventListener('click', () => { tap(); setPref('scanAuto', !pref('scanAuto', true)); if (live) live.anchor = null; s2LiveBar(); });
+$('s2Done').addEventListener('click', () => { if (s2 && s2.pages.length) { s2.redo = null; s2Mode('review'); } });
+$('s2Again').addEventListener('click', () => { if (s2) { s2.phoneCam = false; s2LiveStart(); } });
+for (const id of ['s2Phone', 's2Phone2']) $(id).addEventListener('click', () => {
+  if (!s2) return;
+  s2LiveStop(); s2LiveSay('Using the phone\u2019s own camera. Your photo comes back here.'); $('s2Hint').textContent = '';
+  $('scanCam').value = ''; $('scanCam').click();
+});
+// Change a page's corners after the fact
+$('s2Corners').addEventListener('click', async () => {
+  const S = s2, i = S ? S.sel : -1, p = S && S.pages[i]; if (!p || !p.src) return;
+  try { const cur = await s2Decode(p.src); if (s2 !== S || S.mode !== 'review') return; cur.pts = p.pts; cur.rot = p.rot; S.cur = cur; S.redo = i; s2Mode('adjust'); }
+  catch (e) { toast('Couldn\u2019t open that page.'); }
+});
+s2dlg.addEventListener('close', s2LiveStop);
+
+// ---- Drop's camera: a photo or a video, sent as soon as it's taken. For speed: the phone's own
+// camera app does more to a photo (night mode, HDR), and says so in the hint.
+const dcDlg = $('dropCam');
+let dc = null; // { to, mode, facing, stream, rec, file, url, turn } while open
+const dcCtl = camControls({ stage: $('dcStage'), torch: $('dcTorch'), zoom: $('dcZoom') });
+function openDropCam(to = null) { // to: who gets it (as in the Send sheet), or null to ask afterwards
+  dc = { to, mode: 'photo', facing: 'environment', stream: null, rec: null, file: null, url: null, turn: 0 };
+  if (dcDlg.showModal) dcDlg.showModal(); else dcDlg.setAttribute('open', '');
+  dcStart();
+}
+function dcSay(text) { $('dcMsg').hidden = !text; $('dcText').textContent = text || ''; }
+function dcStop() { // the camera and microphone, fully off
+  if (!dc) return;
+  dc.turn++;
+  if (dc.rec && dc.rec.state !== 'inactive') { try { dc.rec.stop(); } catch (e) {} } // what was recorded is kept (dcRecord's onstop)
+  camStop(dc.stream); dc.stream = null;
+  dcCtl.use(null); $('dcVideo').srcObject = null;
+}
+async function dcStart() {
+  if (!dc) return;
+  dcStop();
+  const D = dc, turn = ++D.turn, video = D.mode === 'video', uhd = video && pref('cam4k', false);
+  dcSay(''); dcBar();
+  if (!camOk()) { dcSay('This browser can\u2019t use the camera here. Send a photo from your gallery instead.'); return; }
+  const big = !video && !('ImageCapture' in window);
+  const want = { facing: D.facing, w: video ? (uhd ? 3840 : 1920) : big ? 4096 : 1920, h: video ? (uhd ? 2160 : 1080) : big ? 3072 : 1440 };
+  let stream, mute = false;
+  try {
+    try { stream = await camOpen({ ...want, audio: video }); }
+    catch (e) { if (!video) throw e; stream = await camOpen(want); mute = true; } // no microphone: a video without sound
+  } catch (e) { if (dc === D && D.turn === turn) dcSay(camWhy(e)); return; }
+  if (dc !== D || D.turn !== turn) { camStop(stream); return; } // closed or switched meanwhile
+  D.stream = stream; D.mute = mute;
+  const s = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
+  const v = $('dcVideo'); v.classList.toggle('mirror', (s.facingMode || D.facing) === 'user'); // like a mirror while you aim; saved the true way round
+  v.srcObject = stream; try { await v.play(); } catch (e) {}
+  if (dc !== D || D.turn !== turn) return;
+  dcCtl.use(stream); dcBar();
+}
+function dcBar() {
+  if (!dc) return;
+  const video = dc.mode === 'video', rec = !!dc.rec, done = !!dc.file;
+  dcDlg.classList.toggle('is-video', video); dcDlg.classList.toggle('is-rec', rec);
+  $('dcShootBar').hidden = done; $('dcDoneBar').hidden = !done;
+  $('dcStage').hidden = done; $('dcPreview').hidden = !done;
+  $('dcTools').hidden = done || rec;
+  document.querySelectorAll('#dcModes button').forEach(b => { b.classList.toggle('on', b.dataset.mode === dc.mode); b.disabled = rec; });
+  $('dcShutter').setAttribute('aria-label', rec ? 'Stop recording' : video ? 'Start recording' : 'Take a photo');
+  $('dcShutter').disabled = !dc.stream || !!dc.busy;
+  $('dcFlip').disabled = rec;
+  $('dc4k').hidden = !video; $('dc4k').textContent = pref('cam4k', false) ? '4K' : 'HD';
+  $('dcTitle').textContent = done ? (dc.file.type.startsWith('video') ? 'Your video' : 'Your photo') : 'Camera';
+  $('dcSub').textContent = done ? `${dc.file.size ? fmtSize(dc.file.size) : ''}${dc.note ? ' \u00b7 ' + dc.note : ''}`
+    : dc.to && dc.to !== LINK && friends[dc.to] ? `Goes to ${nameOf(friends[dc.to])}` : dc.to === LINK ? 'Goes in a one-time link' : 'Take it, then pick who gets it';
+  $('dcHint').textContent = video && dc.stream && dc.mute ? 'No sound: allow the microphone for this site to record it.'
+    : 'Made for speed. Your phone\u2019s own camera app usually takes better-looking photos.';
+}
+function dcTake(blob, name, note = '') { // show what was taken
+  dc.file = new File([blob], name, { type: blob.type }); dc.url = URL.createObjectURL(dc.file); dc.note = note;
+  const box = $('dcPreview'); box.textContent = '';
+  const m = el(blob.type.startsWith('video') ? 'video' : 'img');
+  if (m.tagName === 'VIDEO') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; } else m.alt = 'The photo you took';
+  m.src = dc.url + (m.tagName === 'VIDEO' ? '#t=0.05' : ''); box.append(m); // (a video shows its first picture, not black)
+  dcStop(); dcBar();
+}
+function dcDrop() { if (dc && dc.url) URL.revokeObjectURL(dc.url); if (dc) { dc.file = dc.url = null; dc.note = ''; } $('dcPreview').textContent = ''; }
+async function dcPhoto() {
+  const D = dc, turn = D.turn; D.busy = true; dcBar(); tap();
+  const f = $('dcFlash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  try {
+    const blob = await camStill(D.stream, $('dcVideo'));
+    D.busy = false;
+    if (dc !== D || D.turn !== turn) return;
+    dcTake(blob, `Photo ${camStamp()}.${blob.type === 'image/png' ? 'png' : 'jpg'}`);
+  } catch (e) { if (dc === D) toast('Couldn\u2019t take that photo. Try again.'); }
+  finally { D.busy = false; if (dc === D) dcBar(); }
+}
+// The best kind of video this browser can record: MP4 first, because every phone plays it
+const DC_TYPES = ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4',
+  'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+function dcRecord() {
+  if (!('MediaRecorder' in window)) { toast('This browser can\u2019t record video. Use your phone\u2019s camera app.'); return; }
+  const D = dc, v = $('dcVideo'), px = v.videoWidth * v.videoHeight, bits = px > 3e6 ? 50e6 : px > 1e6 ? 20e6 : 8e6;
+  const type = DC_TYPES.find(t => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } });
+  let rec;
+  try { rec = new MediaRecorder(D.stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: bits, audioBitsPerSecond: 192e3 }); }
+  catch (e) { try { rec = new MediaRecorder(D.stream); } catch (e2) { toast('This browser can\u2019t record video. Use your phone\u2019s camera app.'); return; } }
+  const parts = [], note = D.mute ? 'no sound' : '';
+  rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
+  rec.onstop = () => {
+    clearInterval(D.clock); D.rec = null; $('dcTime').hidden = true;
+    if (dc !== D) return; // closed: thrown away
+    const mime = (rec.mimeType || type || 'video/mp4').split(';')[0], blob = new Blob(parts, { type: mime });
+    if (!blob.size) { dcBar(); toast('Couldn\u2019t record that. Try again.'); if (!D.stream && !document.hidden) dcStart(); return; }
+    dcTake(blob, `Video ${camStamp()}.${mime.includes('webm') ? 'webm' : 'mp4'}`, note);
+  };
+  try { rec.start(1000); } catch (e) { toast('Couldn\u2019t start recording. Try again.'); return; }
+  D.rec = rec; tap();
+  const t0 = Date.now(), show = () => { const s = Math.floor((Date.now() - t0) / 1000); $('dcTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  $('dcTime').hidden = false; show(); D.clock = setInterval(show, 500);
+  dcBar();
+}
+$('dcShutter').addEventListener('click', () => {
+  if (!dc || !dc.stream || dc.busy) return;
+  if (dc.rec) { if (dc.rec.state !== 'inactive') dc.rec.stop(); } else if (dc.mode === 'video') dcRecord(); else dcPhoto();
+});
+document.querySelectorAll('#dcModes button').forEach(b => b.addEventListener('click', () => { if (dc && !dc.rec && dc.mode !== b.dataset.mode) { tap(); dc.mode = b.dataset.mode; dcStart(); } }));
+$('dcFlip').addEventListener('click', () => { if (dc && !dc.rec) { tap(); dc.facing = dc.facing === 'user' ? 'environment' : 'user'; dcStart(); } });
+$('dc4k').addEventListener('click', () => { if (dc && !dc.rec) { tap(); setPref('cam4k', !pref('cam4k', false)); dcStart(); } });
+$('dcAgain').addEventListener('click', dcStart);
+$('dcRetake').addEventListener('click', () => { dcDrop(); dcStart(); });
+$('dcSave').addEventListener('click', async () => {
+  const f = dc && dc.file; if (!f) return;
+  if ((isIOS || isAndroid) && navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; }
+  await download(f); toast(`${f.name} saved to Downloads.`);
+});
+let dcBack = null; // what was taken, while the "Send to…" picker is up: closing the picker brings it back
+$('dcSend').addEventListener('click', () => {
+  if (!dc || !dc.file) return;
+  const { file, to, note } = dc;
+  dcDlg.close();
+  if (to) { deliver([file], to); return; }
+  dcBack = { file, note };
+  chooseFriend([file], 'camera');
+});
+function dcReturn() {
+  const b = dcBack; dcBack = null; if (!b) return;
+  dc = { to: null, mode: b.file.type.startsWith('video') ? 'video' : 'photo', facing: 'environment', stream: null, rec: null, file: null, url: null, turn: 0 };
+  if (dcDlg.showModal) dcDlg.showModal(); else dcDlg.setAttribute('open', '');
+  dcTake(b.file, b.file.name, b.note);
+}
+$('pickFriendClose').addEventListener('click', dcReturn);
+$('pickFriendSheet').addEventListener('cancel', () => setTimeout(dcReturn));
+$('pickFriendSheet').addEventListener('close', () => setTimeout(() => { dcBack = null; }, 50));
+const dcLeave = () => !(dc && (dc.file || dc.rec)) || confirm('Throw this away?');
+$('dcClose').addEventListener('click', () => { if (dcLeave()) dcDlg.close(); });
+dcDlg.addEventListener('cancel', e => { if (!dcLeave()) e.preventDefault(); });
+dcDlg.addEventListener('close', () => { const D = dc; if (!D) return; clearInterval(D.clock); dcStop(); dcDrop(); $('dcTime').hidden = true; dc = null; });
+$('heroCam').addEventListener('click', () => { tap(); openDropCam(null); });
+$('pickCamBtn').addEventListener('click', () => { const to = pickFor; if (sendSheet.open) sendSheet.close(); openDropCam(to); });
+
+// Out of sight, every camera goes off; back again, the view you were in starts up where it was
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { s2LiveStop(); dcStop(); return; }
+  if (s2 && s2dlg.open && s2.mode === 'live' && !live && $('s2LiveMsg').hidden) s2LiveStart();
+  if (dc && dcDlg.open && !dc.file && !dc.rec && !dc.stream) dcStart();
+});
+window.addEventListener('pagehide', () => { s2LiveStop(); dcStop(); stopScanner(); });
+
 // ---- Locking a PDF: the PDF standard's own AES-256 encryption (PDF 2.0, security handler V5/R6),
 // which every current reader (Acrobat, Preview, Chrome, phones' viewers) asks a password for.
 // A random file key encrypts every stream (AES-256-CBC); the password only unlocks that key.

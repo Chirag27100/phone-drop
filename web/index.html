@@ -85,6 +85,10 @@
             <span class="ha-ic"><i class="ic" data-ic="scan"></i></span>
             <span class="ha-t"><b>Scan &amp; share</b><small>Pages to PDF</small></span>
           </button>
+          <button class="hero-act hero-cam" id="heroCam" type="button" title="Take a photo or video with Drop’s camera and send it.">
+            <span class="ha-ic"><i class="ic" data-ic="camera"></i></span>
+            <span class="ha-t"><b>Take a photo or video</b><small>And send it right away</small></span>
+          </button>
         </div>
       </div>
 
@@ -224,6 +228,7 @@
   </div>
   <div class="list plain">
     <button class="lrow" id="pickMediaBtn" type="button"><span class="round accent"><i class="ic" data-ic="image"></i></span><span class="row-text"><b>Photos and videos</b><small>The originals, never converted</small></span></button>
+    <button class="lrow" id="pickCamBtn" type="button"><span class="round"><i class="ic" data-ic="camera"></i></span><span class="row-text"><b>Take a photo or video</b><small>With Drop’s camera, sent right away</small></span></button>
     <button class="lrow" id="pickFilesBtn" type="button"><span class="round"><i class="ic" data-ic="file"></i></span><span class="row-text"><b>Files and documents</b><small>PDFs, zips, anything</small></span></button>
     <button class="lrow" id="pickEditBtn" type="button"><span class="round"><i class="ic" data-ic="pen"></i></span><span class="row-text"><b>Edit a photo first</b><small>Crop, turn, draw on it or blur a part</small></span></button>
     <button class="lrow" id="pickScanBtn" type="button"><span class="round"><i class="ic" data-ic="scan"></i></span><span class="row-text"><b>Scan a document</b><small>Pages from the camera, straightened into one PDF</small></span></button>
@@ -266,6 +271,17 @@
   <div class="s2-top">
     <button class="iconbtn v-btn" id="s2Close" type="button" aria-label="Close"><i class="ic" data-ic="back"></i></button>
     <div class="v-title"><b id="scTitle">Scan</b><small id="s2Sub"></small></div>
+    <span class="cam-top">
+      <button class="iconbtn v-btn cam-torch" id="s2Torch" type="button" aria-label="Light" aria-pressed="false" hidden><i class="ic" data-ic="torch"></i></button>
+      <button class="cam-pill" id="s2Phone" type="button" hidden>Use the phone’s camera</button>
+    </span>
+  </div>
+  <!-- live: aim at the page -->
+  <div class="s2-stage cam-stage" id="s2Live" hidden>
+    <video id="s2Video" playsinline muted autoplay></video><canvas id="s2Over"></canvas><div class="cam-flash" id="s2Flash"></div>
+    <p class="cam-hint" id="s2Hint" role="status"></p>
+    <div class="cam-msg" id="s2LiveMsg" hidden><p id="s2LiveText"></p>
+      <button class="btn" id="s2Phone2" type="button">Use the phone’s camera</button><button class="btn quiet" id="s2Again" type="button">Scan live in Drop</button></div>
   </div>
   <!-- one page: drag the corners -->
   <div class="s2-stage" id="s2Adjust"><canvas id="s2Canvas"></canvas>
@@ -286,6 +302,14 @@
       <button type="button" data-look="clean">Clean</button>
       <button type="button" data-look="bw">Black and white</button>
     </div>
+    <div class="cam-live" id="s2LiveBtns" hidden>
+      <div class="cam-zoom" id="s2Zoom" role="group" aria-label="Zoom" hidden></div>
+      <div class="cam-row">
+        <button class="cam-pill" id="s2Auto" type="button" title="Take the photo by itself when the page holds still">Auto on</button>
+        <button class="cam-shutter" id="s2Shutter" type="button" aria-label="Take the page"></button>
+        <span><button class="cam-pill done" id="s2Done" type="button" hidden><span id="s2DoneN">Done</span></button></span>
+      </div>
+    </div>
     <div class="s2-btns" id="s2AdjustBtns">
       <button class="btn quiet" id="s2Retake" type="button">Retake</button>
       <button class="btn quiet" id="s2Rotate" type="button" aria-label="Rotate"><i class="ic" data-ic="rotate"></i></button>
@@ -293,8 +317,46 @@
     </div>
     <div class="s2-btns" id="s2ReviewBtns" hidden>
       <button class="btn quiet" id="s2More" type="button"><i class="ic" data-ic="plus"></i>Page</button>
+      <button class="btn quiet" id="s2Corners" type="button" aria-label="Change this page’s corners" title="Change this page’s corners"><i class="ic" data-ic="crop"></i></button>
       <button class="btn quiet" id="s2Save" type="button">Save</button>
       <button class="btn" id="s2Send" type="button">Send</button>
+    </div>
+  </div>
+</dialog>
+<!-- Drop's camera: a photo or a video, then straight to someone -->
+<dialog class="scanner2 dropcam" id="dropCam" aria-labelledby="dcTitle">
+  <div class="s2-top">
+    <button class="iconbtn v-btn" id="dcClose" type="button" aria-label="Close"><i class="ic" data-ic="back"></i></button>
+    <div class="v-title"><b id="dcTitle">Camera</b><small id="dcSub"></small></div>
+    <span class="cam-top" id="dcTools">
+      <button class="cam-pill" id="dc4k" type="button" title="Video quality: HD or 4K" hidden>HD</button>
+      <button class="iconbtn v-btn cam-torch" id="dcTorch" type="button" aria-label="Light" aria-pressed="false" hidden><i class="ic" data-ic="torch"></i></button>
+    </span>
+  </div>
+  <div class="cam-body">
+    <div class="s2-stage cam-stage" id="dcStage">
+      <video id="dcVideo" playsinline muted autoplay></video><div class="cam-flash" id="dcFlash"></div>
+      <span class="cam-time" id="dcTime" hidden>0:00</span>
+      <div class="cam-msg" id="dcMsg" hidden><p id="dcText"></p><button class="btn" id="dcAgain" type="button">Try again</button></div>
+    </div>
+    <div class="cam-preview" id="dcPreview" hidden></div>
+  </div>
+  <div class="s2-bar">
+    <div class="cam-live" id="dcShootBar">
+      <div class="cam-zoom" id="dcZoom" role="group" aria-label="Zoom" hidden></div>
+      <div class="cam-row">
+        <div class="s2-looks" id="dcModes" role="group" aria-label="Photo or video">
+          <button type="button" data-mode="photo">Photo</button><button type="button" data-mode="video">Video</button>
+        </div>
+        <button class="cam-shutter" id="dcShutter" type="button" aria-label="Take a photo"></button>
+        <span><button class="iconbtn v-btn" id="dcFlip" type="button" aria-label="Switch between front and back camera"><i class="ic" data-ic="refresh"></i></button></span>
+      </div>
+      <p class="cam-note" id="dcHint"></p>
+    </div>
+    <div class="s2-btns" id="dcDoneBar" hidden>
+      <button class="btn quiet" id="dcRetake" type="button">Retake</button>
+      <button class="btn quiet" id="dcSave" type="button">Save</button>
+      <button class="btn" id="dcSend" type="button">Send</button>
     </div>
   </div>
 </dialog>
@@ -624,10 +686,16 @@
 </dialog>
 
 <div class="scanner" id="scanner" hidden>
-  <video id="cam" playsinline muted autoplay></video>
+  <div class="scan-stage" id="scanStage"><video id="cam" playsinline muted autoplay></video><div class="scan-frame" id="scanFrame"></div></div>
+  <input type="file" id="scanPhoto" accept="image/*" hidden>
+  <button class="iconbtn v-btn cam-torch scan-torch" id="scanTorch" type="button" aria-label="Light" aria-pressed="false" hidden><i class="ic" data-ic="torch"></i></button>
   <div class="scan-ui">
-    <p id="scanMsg"></p>
-    <button class="btn" id="scanClose">Close</button>
+    <div class="cam-zoom" id="scanZoom" role="group" aria-label="Zoom" hidden></div>
+    <p id="scanMsg" role="status"></p>
+    <div class="scan-btns">
+      <button class="btn" id="scanPhotoBtn" type="button">Scan from a photo</button>
+      <button class="btn" id="scanClose" type="button">Close</button>
+    </div>
   </div>
 </div>
 

@@ -15,6 +15,9 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
   their Drop is closed, and when a transfer pauses because one of you left Drop.
 - **Send and forget:** if a friend isn't on Drop, tap *Send now* on the waiting transfer and close Drop. The files are
   uploaded encrypted to Drop's server; their Drop collects and checks them the next time it opens. Up to 1 GB per send.
+- **Scan a document:** aim at the page; its edges are found on the phone and the photo is taken once it holds still.
+  Keep turning pages, then *Done* makes one PDF.
+- **Camera:** take a photo or record a video in Drop and send it straight away.
 - **Fastest when together:** Personal Hotspot on one phone, the other joins it (no mobile data used).
 - **Share my location:** swipe a friend (or open them), *Share my location*, and pick 15 minutes, 1 hour or 8 hours.
   Only that friend sees it (an *Open in Maps* card on their Home), encrypted, until the time runs out or you tap Stop
