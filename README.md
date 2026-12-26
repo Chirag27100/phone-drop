@@ -18,6 +18,8 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
 - **Scan a document:** aim at the page; its edges are found on the phone and the photo is taken once it holds still.
   Keep turning pages, then *Done* makes one PDF.
 - **Camera:** take a photo or record a video in Drop and send it straight away.
+- **Bell (top right):** what happened lately (files, asks, reactions, friend requests), kept on this device only. Slide one
+  off to delete it.
 - **Fastest when together:** Personal Hotspot on one phone, the other joins it (no mobile data used).
 - **Share my location:** swipe a friend (or open them), *Share my location*, and pick 15 minutes, 1 hour or 8 hours.
   Only that friend sees it (an *Open in Maps* card on their Home), encrypted, until the time runs out or you tap Stop
