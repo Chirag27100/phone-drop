@@ -48,6 +48,8 @@ const running = () => /ShareService/.test(adb('shell', 'dumpsys', 'activity', 's
 
 // These phones run on slow shared computers: let them settle before anything is timed
 if (droid) {
+  adb('shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome');
+  adb('shell', `echo '_ --disable-fre --no-first-run --no-default-browser-check --disable-features=PrivacySandboxSettings4' > /data/local/tmp/chrome-command-line`);
   adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); // "Pixel Launcher isn't responding" would cover our screens
   for (let i = 0, calm = 0; i < 40 && calm < 3; i++) { const load = parseFloat(adb('shell', 'cat', '/proc/loadavg')); calm = load < 4 ? calm + 1 : 0; await W(3000); }
   adb('shell', 'input keyevent KEYCODE_HOME');
@@ -107,9 +109,7 @@ try {
     console.log('ok   Stop on the notification works');
 
     // ---- the real page in the phone's Chrome, opened by the app, handing a share over and stopping it
-    adb('shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome');
-    adb('shell', `echo '_ --disable-fre --no-first-run --no-default-browser-check --disable-features=PrivacySandboxSettings4' > /data/local/tmp/chrome-command-line`);
-    adb('shell', 'am', 'force-stop', 'com.android.chrome'); adb('shell', 'am', 'start', '-n', APP + '/.MainActivity');
+    adb('shell', 'input keyevent KEYCODE_HOME'); await W(1000); adb('shell', 'am', 'start', '-n', APP + '/.MainActivity');
     adb('forward', 'tcp:9333', 'localabstract:chrome_devtools_remote');
     let tab; await until('Drop to open in Chrome', () => { fetch('http://127.0.0.1:9333/json').then(r => r.json()).then(a => { tab = a.find(x => x.type === 'page' && x.url.startsWith('http://localhost:8772')) || tab; }, () => {}); return tab; }, 60000);
     await W(4000);
@@ -133,12 +133,20 @@ try {
     await run(`document.getElementById('locBannerStop').click(); await W(800)`);
     await until('the service to end', () => !running(), 25000); assert.ok(got.slice(at).some(x => x.t === 'locStop'));
     console.log('ok   Stop in the page stops it');
+    const n4 = got.length;
+    await run(`document.querySelector('#friends .f-actions .loc').click(); await W(300)`); await run(`document.querySelector('#locSheet [data-loc-min="15"]').click(); await W(1500)`);
+    await until('positions again', () => got.slice(n4).some(x => x.t === 'loc'), 40000);
+    adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await tap('Stop sharing');
+    await until('the goodbye', () => got.slice(n4).some(x => x.t === 'locStop'), 20000); await W(9000); shot('stopped');
+    tab = (await (await fetch('http://127.0.0.1:9333/json')).json()).filter(x => x.type === 'page' && x.url.startsWith('http://localhost:8772'))[0]; assert.ok(tab, 'Drop is open again');
+    assert.deepEqual(await run(`return [localStorage.getItem('drop-locOut'), document.getElementById('locBanner').hidden]`), ['[]', true]);
+    console.log('ok   Stop on the notification while Drop is open: the page shows it stopped too');
   }
   console.log('\nall passed'); process.exit(0);
 } catch (e) {
   console.log('FAILED:', e.message, '\nreceived:', got.length, JSON.stringify(got.slice(-3)), 'notes:', JSON.stringify(notes.slice(-2)));
   try { shot('failed'); } catch (x) {}
-  if (droid) console.log(adb('logcat', '-d', '-b', 'crash').slice(-5000));
+  if (droid) { console.log(adb('logcat', '-d', '-b', 'crash').slice(-5000)); console.log('TABS', await fetch('http://127.0.0.1:9333/json').then(r => r.text(), e => String(e))); console.log(adb('shell', 'dumpsys activity activities | grep -i "Hist \\|Resumed"')); console.log(adb('logcat', '-d', '-t', '300').split('\n').filter(l => /houseofchirag|TwaLauncher|CustomTab|cr_/i.test(l)).slice(-40).join('\n')); }
   else {
     const dir = process.env.HOME + '/Library/Logs/DiagnosticReports';
     for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.startsWith('Drop')) : []) console.log('CRASH', f, fs.readFileSync(dir + '/' + f, 'utf8').slice(0, 6000));
