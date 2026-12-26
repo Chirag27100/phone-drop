@@ -423,6 +423,7 @@
       <button class="lrow" data-page="setNotify" type="button"><i class="ic" data-ic="bell"></i><span class="row-text"><b>Notifications</b><small id="notifySub"></small></span></button>
       <button class="lrow" data-page="setFiles" type="button"><i class="ic" data-ic="down"></i><span class="row-text"><b>Received files</b><small id="filesSub">Saving and clearing</small></span></button>
       <button class="lrow" data-page="setKey" type="button"><i class="ic" data-ic="lock"></i><span class="row-text"><b>Backup</b><small id="keySub"></small></span></button>
+      <button class="lrow" data-page="setLogins" type="button"><i class="ic" data-ic="phone"></i><span class="row-text"><b>Where you're logged in</b><small id="loginsSub">This device</small></span></button>
       <button class="lrow" data-page="setStorage" type="button"><i class="ic" data-ic="box"></i><span class="row-text"><b>Storage</b><small id="storageSub"></small></span></button>
       <button class="lrow" data-page="setHow" type="button"><i class="ic" data-ic="book"></i><span class="row-text"><b>How Drop works</b><small>Sending, hotspot, folders, privacy</small></span></button>
     </div>
@@ -511,6 +512,21 @@
       <button class="btn quiet danger" id="keyDelete" type="button">Delete my Drop user</button>
     </div>
     <p class="hint">One Drop user, everywhere: the backup is encrypted on this device, and only your passkey can open it. <b>Remove Drop from this browser</b> keeps the backup, so you can move to another browser. <b>Delete my Drop user</b> removes it everywhere.</p>
+  </div>
+
+  <div class="spage" id="setLogins" data-title="Where you're logged in" hidden>
+    <div class="list plain" id="loginsList"></div>
+    <p class="hint" id="loginsNote" hidden></p>
+    <div class="sheet-actions">
+      <button class="btn quiet danger" id="loginsOthers" type="button" hidden>Log out everywhere else</button>
+      <button class="btn quiet" id="loginsHere" type="button">Log out of this device</button>
+    </div>
+    <div id="linkedBox" hidden>
+      <p class="label list-label">Linked devices</p>
+      <div class="list plain" id="linkedList"></div>
+      <p class="hint">These have their own Drop user, linked to yours with a code. Removing one stops sending between you; it doesn't log it out.</p>
+    </div>
+    <p class="hint">Don't recognise one, or lost a phone? Log it out, then save a new passkey in <b>Backup</b> so the old one stops working. A device that never comes online again can't be wiped from here.</p>
   </div>
 
   <div class="spage" id="setStorage" data-title="Storage" hidden>
