@@ -773,11 +773,12 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 @media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .lm-tiles { filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); } }
 :root[data-theme=dark] .lm-tiles { filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9); }
 
-/* The page to get the Android app (/app) */
-.app-page { max-width:460px; padding-top:48px; text-align:center; }
+/* The page to get the Android app (/app). Not a .wrap: that one makes room for Drop's side bar on laptops */
+.app-page { box-sizing:border-box; width:100%; max-width:520px; min-height:100vh; min-height:100dvh; margin:0 auto; padding:40px 20px; text-align:center;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; }
 .app-page img { border-radius:22px; }
-.app-page h1 { margin:18px 0 4px; font-size:28px; }
+.app-page h1 { margin:18px 0 4px; font-size:30px; line-height:1.2; }
 .app-page .btn { width:100%; margin:24px 0 16px; }
-.app-page ol { margin:0; padding:18px 20px 18px 38px; text-align:left; }
-.app-page li + li { margin-top:10px; }
-.app-page .hint { text-align:left; }
+.app-page ol { width:100%; margin:0 0 4px; padding:20px 22px 20px 40px; text-align:left; }
+.app-page li + li { margin-top:12px; }
+.app-page .hint { width:100%; padding:0 4px; margin:12px 0 0; text-align:left; }
