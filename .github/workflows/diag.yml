@@ -1,0 +1,18 @@
+name: Diagnose
+on: { push: { branches: ['claude/share-location-b779ac'], paths: ['.github/workflows/diag.yml'] } }
+permissions: { contents: read, actions: read }
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy: { fail-fast: false, matrix: { include: [ { api: 34, arg: '' }, { api: 36, arg: passkeys } ] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: drop-android-release, run-id: 51929216750, github-token: '${{ github.token }}' }
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with: { api-level: '${{ matrix.api }}', target: google_apis, arch: x86_64, cores: 4, ram-size: 4096M, profile: pixel_6, emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim', script: 'bash mobile/test/release.sh ${{ matrix.arg }}' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'look-${{ matrix.api }}', path: 'shot-*.png' }
