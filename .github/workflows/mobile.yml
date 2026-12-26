@@ -6,17 +6,15 @@ on:
 permissions: { contents: read }
 concurrency: { group: 'mobile-${{ github.ref }}', cancel-in-progress: true }
 jobs:
-  android:
+  android-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.13' }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
       - name: Build
         run: |
           cd mobile/android
@@ -26,6 +24,19 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/drop-test.apk"
       - uses: actions/upload-artifact@v4
         with: { name: drop-android, path: drop.apk }
+      - uses: actions/upload-artifact@v4
+        with: { name: drop-android-test, path: drop-test.apk }
+  # Sharing your location with Drop closed
+  android:
+    needs: android-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: drop-android-test }
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Try it on an emulated phone
         uses: reactivecircus/android-emulator-runner@v2
@@ -44,10 +55,40 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android-screens, path: 'shot-*.png' }
+  # Everything else the full app does, with a second Drop in this computer's Chrome as the friend
+  android-app:
+    needs: android-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with: { name: drop-android-test }
+      - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Try it on an emulated phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb reverse tcp:8772 tcp:8772
+            adb install -g drop-test.apk
+            node mobile/test/app.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: app-screens, path: 'shot-*.png' }
   # The app people install: only from main, signed with the key in the repository's secrets
   release:
     if: github.ref == 'refs/heads/main'
-    needs: android
+    needs: [android, android-app]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

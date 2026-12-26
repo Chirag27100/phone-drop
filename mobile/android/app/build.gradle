@@ -1,6 +1,6 @@
 plugins { id 'com.android.application' version '8.13.0' }
 
-// The site this app belongs to. Tests point it at a local stand-in: -Psite=http://10.0.2.2:8772
+// The site this app belongs to. Tests point it at a local stand-in: -Psite=http://localhost:8772
 def site = project.findProperty('site') ?: 'https://drop.houseofchirag.com'
 
 android {
@@ -8,16 +8,17 @@ android {
   compileSdk 36
   defaultConfig {
     applicationId 'com.houseofchirag.drop'
-    minSdk 26
+    minSdk 29
     targetSdk 36
     versionCode((project.findProperty('buildNo') ?: '1') as int)
-    versionName '1.0'
+    versionName '2.0'
     buildConfigField 'String', 'SITE', "\"${site}\""
     buildConfigField 'String', 'RELAY', '"wss://broker.emqx.io:8084/mqtt"'
-    manifestPlaceholders = [siteHost: new URI(site).host, cleartext: site.startsWith('http:') ? 'true' : 'false']
+    manifestPlaceholders = [siteHost: new URI(site).host, siteScheme: new URI(site).scheme, cleartext: site.startsWith('http:') ? 'true' : 'false']
   }
   buildFeatures { buildConfig true }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/dropweb'))
   // The release key never lives in the repository: the build gets it from the environment
   signingConfigs { release {
     if (System.getenv('DROP_KEYSTORE')) {
@@ -28,7 +29,24 @@ android {
   buildTypes { release { minifyEnabled false; if (System.getenv('DROP_KEYSTORE')) signingConfig signingConfigs.release } }
 }
 
+// Drop itself (web/) goes inside the app, with the same security rules the site sends (netlify.toml)
+def dropWeb = tasks.register('dropWeb', Sync) {
+  from('../../../web') { into 'web' }
+  into layout.buildDirectory.dir('generated/dropweb')
+  inputs.file '../../../netlify.toml'
+  doLast {
+    def m = file('../../../netlify.toml').text =~ /Content-Security-Policy = "(.*)"/
+    if (!m.find()) throw new GradleException('No Content-Security-Policy in netlify.toml')
+    new File(destinationDir, 'web/csp.txt').text = m.group(1)
+  }
+}
+tasks.named('preBuild') { dependsOn dropWeb }
+
 dependencies {
-  implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2' // opens Drop full screen in Chrome
-  implementation 'com.squareup.okhttp3:okhttp:4.12.0'                         // the relay and the mailbox
+  implementation 'androidx.webkit:webkit:1.14.0'      // the page <-> app messages, passkeys
+  implementation 'androidx.core:core:1.16.0'          // handing files to other apps
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0' // the relay and the mailbox (location service)
+  // Notifications: Android's own push service with the site's existing push keys. No Firebase project.
+  implementation 'org.unifiedpush.android:connector:3.3.6'
+  implementation 'org.unifiedpush.android:embedded-fcm-distributor:3.1.0'
 }

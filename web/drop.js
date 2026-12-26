@@ -412,7 +412,7 @@ $('keySave').addEventListener('click', () => {
 // and often throw it away: a Drop user made there is lost. Send people to their real browser.
 const inAppBrowser = () => /FBAN|FBAV|FB_IAB|Instagram|LinkedInApp|Snapchat|Line\/|MicroMessenger|Twitter|GSA\/|; wv\)/.test(navigator.userAgent);
 // Temporary contacts (a one-time link, someone nearby) live only in memory: never written down
-const saveFriends = () => { vaultSoon(); return idb.set('friends', Object.fromEntries(Object.entries(friends).filter(([, f]) => !f.temp))); };
+const saveFriends = () => { vaultSoon(); appNames(); return idb.set('friends', Object.fromEntries(Object.entries(friends).filter(([, f]) => !f.temp))); };
 const cleanName = s => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40);
 const idOf = async pubB64 => b64u(await crypto.subtle.digest('SHA-256', unb64u(pubB64))).slice(0, 16);
 
@@ -967,8 +967,19 @@ function setState(x, s, note = '') {
     if (x.viaInbox) inboxSettled(x, s).catch(() => {}); // send and forget: the server copy goes
   }
   if (s === 'waiting' && x.dir === 'out' && !x.queued && !x.temp) enqueue(x).catch(() => {}); // they're away: keep it until they're back
-  render(); keepAwake();
+  render(); keepAwake(); appBusy();
 }
+// The Android app names friends in notifications while Drop itself is closed
+function appNames() { if (window.__app) __app.names(Object.fromEntries(Object.values(friends).filter(f => !f.temp).map(f => [f.id, String(f.nick || f.name || '')]))); }
+// Inside the Android app (mobile/android): it keeps files moving when Drop is left, while there are any
+function appBusy() {
+  if (!window.__app) return;
+  const on = [...xfers.values()].filter(x => ['connecting', 'sending', 'receiving'].includes(x.state));
+  const x = on[0], f = x && friends[x.fid];
+  __app.busy(on.length, !x ? '' : on.length > 1 ? `${on.length} transfers` : `${x.dir === 'out' ? 'Sending to' : 'Receiving from'} ${f ? nameOf(f) : 'a friend'}`);
+}
+addEventListener('drop-push', () => refreshPush()); // the app got a new push address
+addEventListener('drop-shared', e => { if (me && e.detail && e.detail.length) chooseFriend(e.detail, 'share'); }); // the phone's Share menu
 // Transfer history: who, what, how big, when. Only the record, never the files.
 async function logHistory(x) {
   const list = (await idb.get('history')) || [];
@@ -1551,7 +1562,7 @@ async function download(file) {
   let blob = file;
   const fixed = mediaName(file.name, file.type), type = fixed.type;
   if (fixed.type !== file.type && file.size > 700 * 1048576) blob = file.slice(0, file.size, type);
-  if (file.size <= 700 * 1048576) {
+  if (file.size <= 700 * 1048576 && !window.__app) { // (the Android app streams it straight from storage)
     try { blob = new Blob([await file.arrayBuffer()], { type }); } catch (e) { blob = file; }
   }
   const a = el('a'); a.href = URL.createObjectURL(blob); a.download = fixed.name; a.rel = 'noopener';
@@ -5536,6 +5547,8 @@ async function start() {
   openLink(location.hash);
   inboxBoot().then(restoreQueue).then(inboxResume).catch(() => {}); // uploads to Drop's server carry on (send and forget)
   takeShared().catch(() => {});
+  appNames();
+  dispatchEvent(new Event('drop-up')); // the Android app can hand over links and shared files now
 }
 // A Drop code or link opened from outside (the phone's camera, a chat): add the friend or get the files.
 // Each link is acted on once, however it arrives (page load, hash change, or the installed app).

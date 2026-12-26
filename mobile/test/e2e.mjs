@@ -20,7 +20,7 @@ const [a, b] = [await kp(), await kp()];
 const pair = async (priv, pub) => ({ hk: await wc.subtle.importKey('raw', await wc.subtle.deriveBits({ name: 'ECDH', public: pub }, priv, 256), 'HKDF', false, ['deriveBits']), salt: new TextEncoder().encode([me, friend].sort().join('|')) });
 const key = await locKeyBits(await pair(a.privateKey, b.publicKey), me, friend); // ours, given to the app
 const open = await wc.subtle.importKey('raw', await locKeyBits(await pair(b.privateKey, a.publicKey), me, friend), 'AES-GCM', false, ['decrypt']); // the friend's own
-const page = {}; // the real page's own user, once it runs in Chrome (its key pair with the friend: see below)
+const page = {}; // the real page's own user, once it runs (its key pair with the friend: see below)
 const read = async env => { if (env.s !== 'loc') return { t: 'page' }; if (env.f === page.id) return locOnly(JSON.parse(new TextDecoder().decode(await wc.subtle.decrypt({ name: 'AES-GCM', iv: Buffer.from(env.n, 'base64url'), additionalData: new TextEncoder().encode(`${page.id}>${friend}`) }, page.open, Buffer.from(env.c, 'base64url')))));
   return locOnly(JSON.parse(new TextDecoder().decode(await wc.subtle.decrypt({ name: 'AES-GCM', iv: Buffer.from(env.n, 'base64url'), additionalData: new TextEncoder().encode(`${me}>${friend}`) }, open, Buffer.from(env.c, 'base64url'))))); };
 
@@ -28,7 +28,7 @@ const got = [], notes = [];
 const web = new URL('../../web/', import.meta.url), types = { js: 'application/javascript', css: 'text/css', html: 'text/html', png: 'image/png', webmanifest: 'application/manifest+json' };
 http.createServer((q, r) => {
   const p = new URL(q.url, 'http://x').pathname;
-  if (q.method === 'GET') { // the real Drop, for the phone's Chrome
+  if (q.method === 'GET') { // the real Drop
     if (p.startsWith('/api/')) { r.setHeader('content-type', 'application/json'); r.end('{"items":[]}'); return; }
     try { const f = new URL('.' + (p === '/' ? '/index.html' : p), web); const d = fs.readFileSync(f); r.setHeader('content-type', types[f.pathname.split('.').pop()] || 'application/octet-stream'); r.end(d); } catch (e) { r.statusCode = 404; r.end(); }
     return;
@@ -48,8 +48,6 @@ const running = () => /ShareService/.test(adb('shell', 'dumpsys', 'activity', 's
 
 // These phones run on slow shared computers: let them settle before anything is timed
 if (droid) {
-  adb('shell', 'am', 'set-debug-app', '--persistent', 'com.android.chrome');
-  adb('shell', `echo '_ --disable-fre --no-first-run --no-default-browser-check --disable-features=PrivacySandboxSettings4' > /data/local/tmp/chrome-command-line`);
   adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); // "Pixel Launcher isn't responding" would cover our screens
   for (let i = 0, calm = 0; i < 40 && calm < 3; i++) { const load = parseFloat(adb('shell', 'cat', '/proc/loadavg')); calm = load < 4 ? calm + 1 : 0; await W(3000); }
   adb('shell', 'input keyevent KEYCODE_HOME');
@@ -108,10 +106,10 @@ try {
     await until('the goodbye', () => got.some(x => x.sid === s3.sid && x.t === 'locStop'), 20000); await until('the service to end', () => !running(), 20000);
     console.log('ok   Stop on the notification works');
 
-    // ---- the real page in the phone's Chrome, opened by the app, handing a share over and stopping it
+    // ---- the real page inside the app, handing a share over and stopping it
     adb('shell', 'input keyevent KEYCODE_HOME'); await W(1000); adb('shell', 'am', 'start', '-n', APP + '/.MainActivity');
-    adb('forward', 'tcp:9333', 'localabstract:chrome_devtools_remote');
-    let tab; await until('Drop to open in Chrome', () => { fetch('http://127.0.0.1:9333/json').then(r => r.json()).then(a => { tab = a.find(x => x.type === 'page' && x.url.startsWith('http://localhost:8772')) || tab; }, () => {}); return tab; }, 60000);
+    await W(5000); adb('forward', 'tcp:9333', 'localabstract:webview_devtools_remote_' + adb('shell', 'pidof', APP).trim());
+    let tab; await until('Drop to open', () => { fetch('http://127.0.0.1:9333/json').then(r => r.json()).then(a => { tab = a.find(x => x.type === 'page' && x.url.startsWith('http://localhost:8772')) || tab; }, () => {}); return tab; }, 60000);
     await W(4000);
     const run = async (js, tapped = true) => { const w = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((r, j) => { w.onopen = r; w.onerror = () => j(new Error('devtools')); });
       const out = await new Promise(r => { w.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result); }; w.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: `(async()=>{const W=ms=>new Promise(r=>setTimeout(r,ms));${js}})()`, awaitPromise: true, returnByValue: true, userGesture: tapped } })); });
@@ -120,7 +118,7 @@ try {
     await run(`if (!__drop.me()) { delete window.PublicKeyCredential; document.getElementById('setupForm').requestSubmit(); } await W(500)`); await W(6000);
     shot('page'); const who = await run(`return { me: __drop.me() && { id: __drop.me().id, pub: __drop.me().pub }, app: localStorage.getItem('drop-locApp'), hash: location.hash }`);
     assert.ok(who.me, 'a user was made'); assert.ok(/"s":"[A-Za-z0-9_-]{32}"/.test(who.app || ''), 'the page knows the app is here: ' + JSON.stringify(who.app)); assert.equal(who.hash, '', 'and the secret is out of the address');
-    console.log('ok   the app opens Drop in Chrome, and the page knows it');
+    console.log('ok   the app opens Drop, and the page knows it');
     const pub = b64u(await wc.subtle.exportKey('raw', b.publicKey)); page.id = who.me.id;
     const pk = await wc.subtle.importKey('raw', Buffer.from(who.me.pub, 'base64url'), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
     const k = { hk: await wc.subtle.importKey('raw', await wc.subtle.deriveBits({ name: 'ECDH', public: pk }, b.privateKey, 256), 'HKDF', false, ['deriveBits']), salt: new TextEncoder().encode([page.id, friend].sort().join('|')) };
@@ -146,7 +144,7 @@ try {
 } catch (e) {
   console.log('FAILED:', e.message, '\nreceived:', got.length, JSON.stringify(got.slice(-3)), 'notes:', JSON.stringify(notes.slice(-2)));
   try { shot('failed'); } catch (x) {}
-  if (droid) { console.log(adb('logcat', '-d', '-b', 'crash').slice(-5000)); console.log('TABS', await fetch('http://127.0.0.1:9333/json').then(r => r.text(), e => String(e))); console.log(adb('shell', 'dumpsys activity activities | grep -i "Hist \\|Resumed"')); console.log(adb('logcat', '-d', '-t', '300').split('\n').filter(l => /houseofchirag|TwaLauncher|CustomTab|cr_/i.test(l)).slice(-40).join('\n')); }
+  if (droid) { console.log(adb('logcat', '-d', '-b', 'crash').slice(-5000)); console.log('TABS', await fetch('http://127.0.0.1:9333/json').then(r => r.text(), e => String(e))); console.log(adb('shell', 'dumpsys activity activities | grep -i "Hist \\|Resumed"')); console.log(adb('logcat', '-d', '-t', '300').split('\n').filter(l => /houseofchirag|chromium|cr_/i.test(l)).slice(-40).join('\n')); }
   else {
     const dir = process.env.HOME + '/Library/Logs/DiagnosticReports';
     for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.startsWith('Drop')) : []) console.log('CRASH', f, fs.readFileSync(dir + '/' + f, 'utf8').slice(0, 6000));
