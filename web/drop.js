@@ -472,7 +472,8 @@ async function onRelay(payload) {
     if (msg.t !== 'hello') return;
     const link = liveLinks().find(l => l.token === msg.token);
     if (link) { // from a shared link: ask before adding (the link may have been forwarded)
-      if (!requests.has(env.f)) { requests.set(env.f, { id: env.f, name: cleanName(msg.name) || 'Someone', pub, token: link.token }); buzz(); render(); }
+      if (!requests.has(env.f)) { requests.set(env.f, { id: env.f, name: cleanName(msg.name) || 'Someone', pub, token: link.token }); buzz(); render();
+        notice('req-' + link.token + env.f, env.f, 'userplus', 'Wants to be your friend', 'home', cleanName(msg.name) || 'Someone'); }
       return;
     }
     if (!invite || msg.token !== invite.token || Date.now() > invite.until) return;
@@ -528,7 +529,8 @@ async function onRelay(payload) {
     case 'hereAck': retryWaiting(f.id); break;
     case 'bye':
       locEnd(f.id, true); // share my location: stop first
-      delete friends[f.id]; await saveFriends(); toast(`${f.name} removed you as a friend.`); break;
+      delete friends[f.id]; await saveFriends(); toast(`${f.name} removed you as a friend.`);
+      notice('bye-' + msg.mid, f.id, 'alert', 'Removed you as a friend', 'home', nameOf(f)); break;
     case 'offer': onOffer(f, msg); break;
     case 'answer': onAnswer(f, msg); break;
     case 'delivered': { const x = xfers.get(msg.xid); if (x && x.dir === 'out' && x.state !== 'done') { closePc(x); setState(x, 'done', 'Delivered and checked.'); } break; }
@@ -605,6 +607,7 @@ async function gotNearRequest(id, pub, name) {
   r.code = await safetyCode(r);
   requests.set(id, r); buzz(); render();
   toast(`${r.name} (nearby) wants to be your friend.`);
+  notice('near-' + id + '-' + Date.now(), id, 'userplus', 'Nearby, wants to be your friend', 'home', r.name);
 }
 async function askNearby(n) {
   const cur = friends[n.id];
@@ -690,7 +693,9 @@ async function keepAwake() {
   } catch (e) { /* not allowed right now */ }
 }
 function setState(x, s, note = '') {
+  const was = x.state;
   x.state = s; x.note = note;
+  if (was !== s) noticeXfer(x); // the bell
   if (['done', 'failed', 'declined', 'cancelled'].includes(s)) {
     if (!x.logged && !x.temp) { x.logged = true; logHistory(x).catch(() => {}); }
     if (x.queued) unqueue(x).catch(() => {});
@@ -2400,6 +2405,7 @@ async function gotReaction(f, m, quiet) {
   if (x && x.dir === 'out') { x.reaction = m.r; refreshCard(x); }
   if (!h && !x) return;
   toast(`${nameOf(f)} sent ${m.r} for your files`);
+  notice(`react-${m.xid}-${m.r}`, f.id, 'star', `Sent ${m.r} for your files`, 'history');
   if (!quiet) buzz();
 }
 
@@ -2469,6 +2475,7 @@ function noteQueued(f, q) {
   if ([...xfers.values()].some(x => x.dir === 'in' && x.fid === f.id && x.state !== 'done')) return; // already coming
   waitingFrom.set(f.id, { n: Math.max(1, q.n | 0), size: Math.max(0, +q.size || 0), at: q.at });
   renderWaiting();
+  notice(`queued-${f.id}-${q.at}`, f.id, 'clock', `Has ${q.n === 1 ? 'a file' : (q.n | 0) + ' files'} waiting for you`, 'xfers');
   const key = 'readyPing-' + f.id;
   // give their Drop a moment to show up first: if it's open, the files simply start
   if (pref(key, 0) !== q.at && f.push) setTimeout(() => {
@@ -3034,16 +3041,18 @@ function gotAsk(f, m, quiet) {
   if (!m || typeof m.rid !== 'string' || asksIn[m.rid] || asksDone.includes(m.rid) || Date.now() - (m.at || Date.now()) > 3 * 864e5) return;
   asksIn[m.rid] = { rid: m.rid, fid: f.id, text: cleanText(m.text) || 'some files', at: m.at || Date.now() };
   saveAsks(); renderAsks();
+  notice('ask-' + m.rid, f.id, 'down', `Asks you for ${asksIn[m.rid].text}`, 'xfers');
   if (!quiet) { buzz(); toast(`${nameOf(f)} asks you for ${asksIn[m.rid].text}.`); }
   if (!document.querySelector('dialog[open]')) showTab('xfers');
 }
 function askClosed(f, m) { // they cancelled their ask, or we said Not now (their side)
   const a = asksIn[m.rid] || asksOut[m.rid];
   if (!a || a.fid !== f.id) return;
+  noticeDrop('ask-' + m.rid);
   if (asksOut[m.rid] && m.t === 'askno') toast(`${nameOf(f)} can't send ${a.text} right now.`);
   delete asksIn[m.rid]; delete asksOut[m.rid]; asksDone.push(m.rid); saveAsks(); renderAsks(); leavePushAddress();
 }
-function answeredAsk(a) { delete asksIn[a.rid]; asksDone.push(a.rid); saveAsks(); renderAsks(); }
+function answeredAsk(a) { noticeDrop('ask-' + a.rid); delete asksIn[a.rid]; asksDone.push(a.rid); saveAsks(); renderAsks(); }
 function renderAsks() {
   const inBox = $('xInAsk'), outBox = $('xOutAsk'); if (!inBox) return;
   inBox.textContent = ''; outBox.textContent = '';
@@ -4398,10 +4407,15 @@ function locSet(fid, next) {
   const had = locIn[fid];
   if (next) locIn[fid] = next; else delete locIn[fid];
   setPref('locIn', locIn); // on this phone only, and gone once sharing ends
+  if (had && (!next || next.sid !== had.sid)) noticeDrop('loc-' + had.sid);
+  if (next) notice('loc-' + next.sid, fid, 'pin', 'Is sharing their location with you');
   if (next && (!had || had.sid !== next.sid) && !next.hidden) { const f = friends[fid]; if (f) { toast(`${nameOf(f)} is sharing their location with you.`); buzz(); } }
   renderLocCards();
 }
-function gotLoc(f, msg) { locSet(f.id, LOC.merge(locIn[f.id] || null, LOC.clean(msg, Date.now()), msg.ts || Date.now(), Date.now())); }
+function gotLoc(f, msg) {
+  const skew = Date.now() - (msg.ts || Date.now()); // their clock may be a little off ours: use ours
+  if (typeof msg.until === 'number') msg = { ...msg, until: msg.until + skew, ...(typeof msg.at === 'number' ? { at: msg.at + skew } : {}) };
+  locSet(f.id, LOC.merge(locIn[f.id] || null, LOC.clean(msg, Date.now()), msg.ts || Date.now(), Date.now())); }
 function gotLocStop(f, msg) {
   const cur = locIn[f.id];
   if (cur && cur.sid === msg.sid) { locSet(f.id, null); toast(`${nameOf(f)} stopped sharing their location.`); }
@@ -4417,7 +4431,7 @@ function renderLocCards() {
   const box = $('locCards');
   if (!box || !locIn) return; // (render can run before this section has)
   const now = Date.now();
-  for (const fid of Object.keys(locIn)) if (locIn[fid].until <= now || !friends[fid]) { delete locIn[fid]; setPref('locIn', locIn); }
+  for (const fid of Object.keys(locIn)) if (locIn[fid].until <= now || !friends[fid]) { noticeDrop('loc-' + locIn[fid].sid); delete locIn[fid]; setPref('locIn', locIn); }
   const show = Object.entries(locIn).filter(([, s]) => !s.hidden);
   const sig = JSON.stringify(show.map(([fid, s]) => [fid, nameOf(friends[fid]), s.lat, s.lon, s.acc, s.paused, s.at && LOC.ago(now - s.at), LOC.left(s.until - now)]));
   if (sig === locSig) return;
@@ -4445,6 +4459,115 @@ function renderLocCards() {
   }
 }
 // ================================================================ end of SHARE MY LOCATION
+
+// ================================================================ NOTIFICATIONS (the bell, top right)
+// What happened, kept as a list on this device only: files offered / received / delivered, asks,
+// reactions, friend requests, someone sharing their location. Tap one to go to it; slide it off
+// (either way), press Delete or tap × to remove it. A removed one never comes back.
+// notice(key, ...) is called from the places where things happen; one entry per key.
+var notices = [], noticesGone = [];
+var noticesReady = idb.get('notices').then(o => {
+  const old = Date.now() - 30 * 864e5;
+  if (o) { notices = (o.list || []).filter(n => n.at > old); noticesGone = o.gone || []; }
+  renderBell();
+}).catch(() => {});
+const noticesSave = () => idb.set('notices', { list: notices, gone: noticesGone.slice(-300) }).catch(() => {});
+async function notice(key, fid, ic, text, go = 'home', who = '') {
+  await noticesReady;
+  if (noticesGone.includes(key) || notices.some(n => n.key === key)) return;
+  const open = $('bellSheet').open;
+  notices.unshift({ key, fid, who: who || nameOf(friends[fid]), ic, text, go, at: Date.now(), read: false });
+  notices = notices.slice(0, 60);
+  noticesSave(); renderBell(); if (open) renderNotices();
+}
+// Gone because it's dealt with (answered, ended), or because the person removed it (then for good)
+async function noticeDrop(key, forGood = false) {
+  await noticesReady;
+  const n = notices.length;
+  notices = notices.filter(o => o.key !== key);
+  if (forGood) noticesGone.push(key);
+  if (notices.length === n && !forGood) return;
+  noticesSave(); renderBell();
+  if (!forGood && $('bellSheet').open) renderNotices();
+}
+// A transfer changed state (setState): offered, then how it ended
+function noticeXfer(x) {
+  const k = 'x-' + x.xid, n = x.meta.length, what = n === 1 ? x.meta[0].name : `${n} files`;
+  const f = friends[x.fid], who = nameOf(f || { name: x.fromName });
+  if (x.state !== 'asked') noticeDrop(k + '-ask');
+  if (x.state === 'asked') notice(k + '-ask', x.fid, 'down', `Wants to send you ${what}`, 'xfers', who);
+  else if (x.state === 'done') notice(k + '-done', x.fid, x.dir === 'in' ? 'down' : 'check', x.dir === 'in' ? `Sent you ${what}` : `Received ${what} from you`, 'xfers', who);
+  else if (x.state === 'declined' && x.dir === 'out') notice(k + '-no', x.fid, 'alert', `Declined ${what}`, 'xfers', who);
+  else if (x.state === 'failed') notice(k + '-fail', x.fid, 'alert', x.dir === 'in' ? `Couldn\u2019t receive ${what}` : `Couldn\u2019t send ${what}`, 'xfers', who);
+}
+function renderBell() {
+  const n = notices.filter(o => !o.read).length, b = $('bellBadge');
+  b.hidden = !n; b.textContent = n > 9 ? '9+' : n;
+  $('bellBtn').setAttribute('aria-label', n ? `Notifications, ${n} new` : 'Notifications');
+}
+function renderNotices() {
+  const ul = $('bellList'); ul.textContent = '';
+  $('bellEmpty').hidden = notices.length > 0;
+  $('bellClear').hidden = $('bellHint').hidden = !notices.length;
+  for (const n of notices) {
+    const li = el('li', 'notice' + (n.read ? '' : ' new'));
+    const main = el('button', 'n-main'); main.type = 'button';
+    const t = el('span', 'row-text');
+    t.append(el('b', '', n.who), el('small', '', n.text), el('small', 'n-time', LOC.ago(Date.now() - n.at)));
+    const r = el('span', 'round'); r.append(icon(n.ic));
+    main.append(r, t);
+    main.addEventListener('click', () => { $('bellSheet').close(); showTab(n.go); });
+    const x = el('button', 'fy-x', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', `Delete: ${n.who}, ${n.text}`);
+    const off = dir => {
+      if (li.classList.contains('off')) return;
+      li.style.setProperty('height', li.offsetHeight + 'px'); li.offsetHeight; // from this height to none
+      li.classList.add('off'); li.style.transform = `translateX(${dir * 110}%)`;
+      noticeDrop(n.key, true);
+      setTimeout(() => { li.remove(); if (!notices.length) renderNotices(); }, 300);
+    };
+    x.addEventListener('click', () => off(1));
+    li.addEventListener('keydown', e => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); const next = li.nextElementSibling || li.previousElementSibling; off(1); if (next) next.querySelector('.n-main').focus(); } });
+    slideOff(li, off);
+    li.append(main, x); ul.append(li);
+  }
+}
+// Slide a row off with a finger or the mouse: past a third of its width, or a quick flick
+function slideOff(li, off) {
+  let x0 = null, y0 = 0, t0 = 0, dx = 0, on = false, slid = false;
+  li.addEventListener('pointerdown', e => { if (e.button) return; x0 = e.clientX; y0 = e.clientY; t0 = Date.now(); dx = 0; on = slid = false; });
+  li.addEventListener('pointermove', e => {
+    if (x0 === null) return;
+    dx = e.clientX - x0;
+    if (!on) {
+      const my = Math.abs(e.clientY - y0);
+      if (Math.abs(dx) < 8 && my < 8) return;
+      if (Math.abs(dx) < my * 1.2) { x0 = null; return; } // scrolling the list
+      on = slid = true; li.classList.add('sliding'); try { li.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    li.style.transform = `translateX(${dx}px)`; li.style.opacity = String(1 - Math.min(0.7, Math.abs(dx) / li.offsetWidth));
+  });
+  const end = e => {
+    if (x0 === null) return;
+    x0 = null; li.classList.remove('sliding');
+    if (!on) return;
+    const far = Math.abs(dx) > li.offsetWidth / 3, flick = Math.abs(dx) > 40 && Math.abs(dx) / Math.max(1, Date.now() - t0) > 0.6;
+    if (e.type === 'pointerup' && (far || flick)) off(Math.sign(dx));
+    else { li.style.transform = ''; li.style.opacity = ''; }
+  };
+  li.addEventListener('pointerup', end); li.addEventListener('pointercancel', end);
+  li.addEventListener('click', e => { if (slid) { e.preventDefault(); e.stopPropagation(); slid = false; } }, true); // a slide isn't a tap
+  li.addEventListener('dragstart', e => e.preventDefault());
+}
+$('bellBtn').addEventListener('click', async () => {
+  tap(); await noticesReady; renderNotices();
+  const sh = $('bellSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+  for (const n of notices) n.read = true; // seen: the count goes, the highlight stays while it's open
+  noticesSave(); renderBell();
+});
+$('bellClose').addEventListener('click', () => $('bellSheet').close());
+$('bellSheet').addEventListener('click', e => { if (e.target === $('bellSheet')) $('bellSheet').close(); });
+$('bellClear').addEventListener('click', () => { noticesGone.push(...notices.map(n => n.key)); notices = []; noticesSave(); renderBell(); renderNotices(); });
+// ================================================================ end of NOTIFICATIONS
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();
