@@ -30,10 +30,12 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
   known location marked as paused. If their Drop is closed, the latest position waits in your encrypted mailbox note,
   cleared when sharing ends (or, if Drop was closed by then, the next time you open it). Map pictures come from OpenStreetMap,
   only while the live map is open: it sees the area viewed, not who is sharing.
-- **Sharing with Drop closed (Android):** the small app in `mobile/android` opens this same Drop and keeps sharing your
-  location when Drop is closed or the phone is locked, with a notification you can stop it from. It gets one location-only
-  key per share, never your identity. `mobile/ios` is the iPhone one (not released). `.github/workflows/mobile.yml` builds
-  and tests both on emulated phones; the signing key is in the repository's secrets, never in the code.
+- **The Android app (`mobile/android`, from `/app` on the site):** Drop itself, inside an app of its own: no Chrome needed.
+  Transfers finish and your location keeps being shared with Drop closed, each with a notification; pings arrive through
+  Android's push service. The location service gets one location-only key per share, never your identity. Changes to `web/`
+  reach the app by themselves (bump `CACHE`). For a change in `mobile/android`: raise `appVersion` in `app/build.gradle` and
+  push; once `mobile.yml` has tested, signed and published it, set the same number in `web/android.json`, and the apps out there
+  offer the update. The signing key is in the repository's secrets, never in the code. `mobile/ios` is on hold.
 
 ## Security
 Each device has its own ECDH P-256 key pair (the private key can't leave the browser). Only paired friends can reach
