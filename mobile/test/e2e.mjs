@@ -36,6 +36,14 @@ const tap = async text => { for (let i = 0; i < 20; i++) { adb('shell', 'uiautom
 const shot = n => droid ? fs.writeFileSync(`shot-${kind}-${n}.png`, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7 })) : sim('io', 'booted', 'screenshot', `shot-${kind}-${n}.png`);
 const running = () => /ShareService/.test(adb('shell', 'dumpsys', 'activity', 'services', APP));
 
+// These phones run on slow shared computers: let them settle before anything is timed
+if (droid) {
+  adb('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'); // "Pixel Launcher isn't responding" would cover our screens
+  for (let i = 0, calm = 0; i < 40 && calm < 3; i++) { const load = parseFloat(adb('shell', 'cat', '/proc/loadavg')); calm = load < 4 ? calm + 1 : 0; await W(3000); }
+  adb('shell', 'input keyevent KEYCODE_HOME');
+} else for (let i = 0; i < 4 && !/: \d+/.test(sim('launch', 'booted', 'com.apple.Preferences')); i++) await W(5000);
+await W(3000); console.log('     the phone is ready');
+
 // Walk north at about 12 m/s
 const home = { lat: 51.5007, lon: -0.1246 }; let step = 0, walk;
 const fixes = []; const go = () => { step++; const la = home.lat + step * 0.00022; fixes.push(la); sh('adb', 'emu', 'geo', 'fix', String(home.lon), la.toFixed(6), '20', '8'); };
@@ -47,7 +55,7 @@ try {
     view(l1); await W(6000);
     assert.equal(got.length, 0, 'nothing may be sent before it is confirmed'); assert.equal(running(), false);
     shot('confirm'); await tap('Share'); console.log('ok   a link without our secret waits for a yes');
-  } else { process.env.SIMCTL_CHILD_DROP_TEST_LINK = l1; process.env.SIMCTL_CHILD_DROP_TEST_SITE = 'http://127.0.0.1:8772'; sim('launch', 'booted', 'com.apple.Preferences'); await W(3000); console.log('    ', sim('launch', 'booted', APP).trim()); }
+  } else { process.env.SIMCTL_CHILD_DROP_TEST_LINK = l1; process.env.SIMCTL_CHILD_DROP_TEST_SITE = 'http://127.0.0.1:8772'; console.log('    ', sim('launch', 'booted', APP).trim()); }
   await until('the first position', () => got.some(m => typeof m.lat === 'number'), 60000);
   console.log('ok   the friend gets the first position');
   await W(3000); shot('sharing');
