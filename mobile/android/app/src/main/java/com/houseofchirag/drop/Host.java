@@ -161,7 +161,8 @@ final class Host {
     } catch (JSONException | IllegalArgumentException | ActivityNotFoundException e) { /* not something our page sends */ }
   }
 
-  private final Runnable rest = () -> { if (one != this || busy > 0) return; WorkService.stop(app); if (screen == null) close(); };
+  private final Runnable rest = this::rest;
+  private void rest() { if (one != this || busy > 0) return; WorkService.stop(app); if (screen == null) close(); }
   private void work() {
     h.removeCallbacks(rest);
     if (busy > 0) WorkService.show(app, busyText);
