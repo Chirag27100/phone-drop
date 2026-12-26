@@ -803,7 +803,7 @@ async function sendOffer(x) {
   const ch = x.ch = pc.createDataChannel('drop', { ordered: true });
   ch.binaryType = 'arraybuffer';
   ch.bufferedAmountLowThreshold = LOW_WATER;
-  ch.onopen = () => { if (x.ch === ch) pump(x, ch).catch(err => lost(x, 'Sending stopped: ' + err.message)); };
+  ch.onopen = () => { if (x.ch === ch) manyGate(x, ch, () => pump(x, ch).catch(err => lost(x, 'Sending stopped: ' + err.message))); }; // many: a batch sends to a few at a time
   ch.onclose = () => { if (x.ch === ch && x.state !== 'done') lost(x); };
   ch.onmessage = e => { if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'ok') { setState(x, 'done', 'Delivered and checked.'); setTimeout(() => closePc(x), 1500); } if (m.t === 'bad') { setState(x, 'failed', m.why || 'The other phone rejected a piece.'); closePc(x); } } };
   await pc.setLocalDescription(await pc.createOffer());
@@ -1003,6 +1003,7 @@ function onOffer(f, m) {
     return accept(x, m.sdp);
   }
   if (x) return;
+  if (manyMutedOffer(f, m)) return; // many: they declined all from this nearby sender
   const meta = m.files.slice(0, 5000).map(o => ({ name: cleanFile(o.name), size: Math.max(0, Number(o.size) || 0), type: String(o.type || '').slice(0, 100),
     fmt: String(o.fmt || '').slice(0, 40), ...(typeof o.path === 'string' && o.path ? { path: cleanPath(o.path) } : {}) }));
   x = { xid: m.xid, dir: 'in', fid: f.id, temp: !!f.temp, fromName: f.name, meta, total: meta.reduce((a, o) => a + o.size, 0), done: 0, sdp: m.sdp,
@@ -1101,6 +1102,8 @@ async function accept(x, sdp) {
           await store.close(x.xid + '-' + m.fi);
           g.ok = g.ci === cur.n && b64u(g.state) === m.root;
           if (!g.ok) return fail(`${x.meta[m.fi].name} failed its SHA-256 check. If the other phone hasn't reopened Drop since an update, both should reopen it.`);
+        } else if (m.t === 'line') { // many: the sender is sending to a few people at a time
+          setState(x, 'receiving', m.wait ? 'Accepted. The sender is sending to others first; yours starts in a moment…' : '');
         } else if (m.t === 'fin') {
           if (x.got.some(g => !g.ok)) return fail('Some files are missing.');
           ch.send(JSON.stringify({ t: 'ok' }));
@@ -1487,10 +1490,10 @@ function render() {
   // transfers: a card is rebuilt only when its state changes; progress is updated in place
   // Incoming waiting for an answer come first, then the newest
   const xs = [...xfers.values()].sort((a, b) => ((b.state === 'asked') - (a.state === 'asked')) || (b.at - a.at));
-  for (const [xid, c] of cards) if (!xfers.has(xid)) { c.el.remove(); cards.delete(xid); }
+  for (const [xid, c] of cards) if (!xfers.has(xid) || manyHidden(xfers.get(xid))) { c.el.remove(); cards.delete(xid); } // many: a batch shows one card
   for (const dir of ['in', 'out']) {
     const xl = $(dir === 'in' ? 'xIn' : 'xOut');
-    const mine = xs.filter(x => x.dir === dir);
+    const mine = xs.filter(x => x.dir === dir && !manyHidden(x));
     $(dir === 'in' ? 'noIn' : 'noOut').hidden = mine.length > 0;
     const live = mine.filter(x => !['done', 'declined', 'cancelled', 'failed'].includes(x.state)).length;
     $(dir === 'in' ? 'inCount' : 'outCount').textContent = live ? `${live} active` : '';
@@ -1515,7 +1518,7 @@ function render() {
   b.classList.toggle('ask', asked > 0);
   // Someone wants to send us something: bring Transfers forward (once per offer)
   for (const x of xs) if (x.state === 'asked' && !x.shown) { x.shown = true; if (!document.querySelector('dialog[open]')) showTab('xfers'); }
-  renderGroupSends(); renderAsks();
+  renderGroupSends(); renderMany(); renderAsks();
   renderHome();
 }
 let friendsSig = '';
@@ -1560,6 +1563,7 @@ function card(x) {
   if (x.state === 'asked') {
     btn('Accept', '', () => accept(x, x.sdp));
     btn('Decline', 'quiet', () => decline(x));
+    if (x.dir === 'in') manyDeclineAllBtn(x, btn); // many
   }
   if (x.dir === 'in' && x.state === 'done') {
     const canShare = !!(navigator.canShare && navigator.share);
@@ -1633,6 +1637,7 @@ function deliver(files, target = pickFor) {
   if (!files.length) return;
   if (target === LINK) { createShare(files); return; }
   if (typeof target === 'string' && target.startsWith('g:')) { sendToGroup(groups[target.slice(2)], files); return; }
+  if (typeof target === 'string' && target.startsWith('m:')) { manyDeliver(target, files); return; } // many: several people nearby
   const f = friends[target];
   if (!f) { toast('Pick a friend first, then tap Send.'); return; }
   startSend(f, files);
@@ -2332,7 +2337,8 @@ function friendPicker(title, note, onPick, files = null) {
   const near = () => {
     const ns = nearList();
     page('People near me', ns.length ? 'On your Wi-Fi right now. They accept after checking the safety code.' : '',
-      ns.length ? ns.map(n => row(round('wifi'), n.name, 'Nearby, on your network', () => pick(nearFriend(n))))
+      ns.length ? [...manyNearRows(ns, { files, row, round, page, close: () => sh.close() }), // many: everyone, or tick several
+        ...ns.map(n => row(round('wifi'), n.name, 'Nearby, on your network', () => pick(nearFriend(n))))]
         : [el('p', 'hint pick-empty', 'Nobody with Drop open on your Wi-Fi right now. Ask them to open Drop on the same network.')], true);
   };
   const people = () => {
@@ -3202,6 +3208,362 @@ function renderGroupRows() {
   }
 }
 
+// ================================================================ SEND TO EVERYONE NEARBY
+// One tap sends the chosen files to every Drop user on the same Wi-Fi (a class, an office, a
+// party), or to several people ticked in the list. Nothing about a transfer changes: each person
+// gets their own encrypted transfer (startSend, as sendToGroup does), sees the safety code and must
+// accept for themselves. Nearby strangers are never auto-accepted. What this section adds is pacing,
+// so a class of 30 doesn't swamp the sender's phone:
+//  - at most MANY_ASK people are being asked (and haven't answered) at once. Someone who hasn't
+//    answered within MANY_ASK_SLOW stops holding up the line (their offer stays open), so everyone
+//    gets asked in the end.
+//  - at most MANY_SEND transfers move bytes at once (over all batches together). The others who accepted wait, connected, "in
+//    line" (manyGate). Each transfer reads its own slices of the File as it goes (pump), so nothing
+//    is copied or held whole in memory; nearby people are temporary contacts, so nothing is copied
+//    into storage either (enqueue skips them).
+//  - one combined card in Outgoing ("Sent to 7 of 12, 2 declined, 3 waiting"); tap it for each
+//    person, with their safety code and their own Cancel / Try again.
+//  - "Everyone nearby" also asks people who open Drop on the same Wi-Fi in the next MANY_JOIN.
+//    People who leave before being asked are skipped. Cancel all stops everything.
+// Receivers can decline everything from one nearby sender in one tap, which also turns away that
+// sender's further offers until Drop is reopened (Nearby can be turned off in Settings too).
+// Hooks elsewhere, each marked "many:": friendPicker's nearby page, openScanShare and ssSend,
+// deliver(), sendOffer's ch.onopen (the gate), render() (per-person cards hidden, combined card
+// drawn), card() (Decline all), onOffer (turned-away senders), accept() (the receiver's "in line" note).
+
+// ---- many:pure-begin (no DOM, no app state: tools/test-many.mjs runs this part in Node)
+var MANY_SEND = 3, MANY_ASK = 10, MANY_ASK_SLOW = 30000, MANY_JOIN = 5 * 60 * 1000, MANY_MAX = 100;
+var MANY_DONE = ['done', 'declined', 'cancelled', 'failed'];
+// Where one person stands. p.status: 'queued' (not asked yet), 'asked', 'left' (gone before being
+// asked), 'skipped' (cancelled before being asked) or 'failed' (couldn't start); x: their transfer, once there is one.
+function manyStatus(p, x) {
+  if (!x) return p.status;
+  if (MANY_DONE.includes(x.state)) return x.state;
+  if (x.state === 'lost') return x.answered ? 'paused' : 'asked';
+  if (x.manyHeld) return 'line'; // accepted, waiting for a free slot
+  if (x.state === 'sending' || (x.answered && x.state === 'connecting')) return 'sending';
+  return 'asked'; // connecting or waiting: their phone shows the offer
+}
+// How many of a batch's transfers are moving bytes, and how many people are thinking about it
+function manyLoad(b, xOf, now, slow = MANY_ASK_SLOW) {
+  let active = 0, asking = 0;
+  for (const p of b.people) {
+    const x = xOf(p);
+    if (!x) { if (p.status === 'asked' && now - p.askedAt < slow) asking++; continue; } // being set up right now
+    if (MANY_DONE.includes(x.state) || x.state === 'lost' || x.manyHeld) continue;
+    if (x.manyGo) active++;
+    else if (!x.answered && now - p.askedAt < slow) asking++;
+  }
+  return { active, asking };
+}
+// What to do next in one batch: who to ask now, which accepted transfers may start moving bytes,
+// who left before being asked, and who couldn't be started. xOf(p): their transfer or null; here(p):
+// still on the Wi-Fi; load: what all batches together are doing (the limits are for the whole
+// phone, so two batches share them), counted up here as slots are given out.
+function manyPlan(b, xOf, here, now, load = manyLoad(b, xOf, now)) {
+  const held = [], go = [], ask = [], left = [], stale = [];
+  for (const p of b.people) {
+    const x = xOf(p);
+    if (!x) { if (p.status === 'asked' && now - p.askedAt >= MANY_ASK_SLOW) stale.push(p); }
+    else if (x.manyHeld && x.state !== 'lost' && !MANY_DONE.includes(x.state)) held.push(x);
+  }
+  held.sort((a, c) => a.manyHeldAt - c.manyHeldAt); // first to accept, first served
+  for (const x of held) if (load.active < MANY_SEND) { load.active++; go.push(x); }
+  if (!b.cancelled) for (const p of b.people) {
+    if (p.status !== 'queued') continue;
+    if (!here(p)) left.push(p);
+    else if (load.asking < MANY_ASK) { load.asking++; ask.push(p); }
+  }
+  return { ask, go, left, stale };
+}
+// The combined line: "Sent to 7 of 12, 2 declined, 3 waiting"
+function manySummary(sts) {
+  const c = { total: sts.length, done: 0, declined: 0, failed: 0, cancelled: 0, skipped: 0, sending: 0, line: 0, paused: 0, asked: 0, queued: 0, left: 0 };
+  for (const s of sts) c[s] = (c[s] || 0) + 1;
+  c.waiting = c.asked + c.queued + c.line + c.paused;
+  c.finished = c.waiting + c.sending === 0;
+  const parts = [`Sent to ${c.done} of ${c.total}`];
+  if (c.sending) parts.push(`${c.sending} sending`);
+  if (c.declined) parts.push(`${c.declined} declined`);
+  if (c.waiting) parts.push(`${c.waiting} waiting`);
+  if (c.failed) parts.push(`${c.failed} failed`);
+  if (c.cancelled + c.skipped) parts.push(`${c.cancelled + c.skipped} cancelled`);
+  if (c.left) parts.push(`${c.left} left`);
+  c.text = parts.join(', ');
+  return c;
+}
+// "Everyone nearby": people who opened Drop on the Wi-Fi since are asked too, for a while
+const manyJoinOpen = (b, now) => b.everyone && !b.cancelled && !b.noJoin && now - b.at <= MANY_JOIN && b.people.length < MANY_MAX;
+function manyJoiners(b, present, now) {
+  if (!manyJoinOpen(b, now)) return [];
+  const have = new Set(b.people.map(p => p.id));
+  return present.filter(n => !have.has(n.id)).slice(0, Math.max(0, MANY_MAX - b.people.length));
+}
+// Who is still on the Wi-Fi. Not nearList: that hides friends, and someone who became a friend while
+// waiting for their turn hasn't left.
+function manyHere(all, now) {
+  const ids = new Set();
+  for (const n of all) if (now - n.seen < 45000) ids.add(n.id);
+  return ids;
+}
+// ---- many:pure-end
+
+var manyBatches = new Map(); // id -> { id, everyone, files, at, people: [{ id, name, pub, status, askedAt }], cancelled, noJoin, open, joined }
+var manyPending = new Map(); // 'm:…' -> { people, everyone }: picked in Send to… before the files
+var manyMuted = new Set();   // receiving: nearby senders whose offers we turn away (until Drop reopens)
+var manyTimer = null, manyTick = null, manySig = '';
+const manyHidden = x => !!(x && x.many && manyBatches && manyBatches.has(x.many));
+
+function sendToMany(people, files, everyone = false) {
+  files = [...files];
+  if (!files.length) return;
+  const seen = new Set();
+  people = people.filter(n => n && n.id && n.pub && n.id !== me.id && !seen.has(n.id) && seen.add(n.id)).slice(0, MANY_MAX);
+  if (!people.length) { toast('Nobody with Drop open on your Wi-Fi right now. Ask them to open Drop on the same network.'); return; }
+  if (people.length === 1 && !everyone) { startSend(nearFriend(people[0]), files); return; }
+  const b = { id: rand(8), everyone: !!everyone, files, at: Date.now(), cancelled: false, noJoin: false, open: false, joined: 0,
+    people: people.map(n => ({ id: n.id, name: n.name, pub: n.pub, status: 'queued', askedAt: 0 })) };
+  manyBatches.set(b.id, b);
+  toast(`Sending to ${people.length} people nearby. Each one checks the safety code and accepts on their phone.`);
+  showTab('xfers');
+  manyStep(); render();
+}
+// Picked people (or everyone) before choosing the files: the Send sheet delivers to 'm:…'
+function manyChoose(people, files, everyone) {
+  if (files) { sendToMany(people, files, everyone); return; }
+  const key = 'm:' + rand(6);
+  manyPending.clear(); manyPending.set(key, { people, everyone });
+  pickFor = key;
+  $('sendTitle').textContent = everyone ? `Send to everyone nearby (${people.length})` : `Send to ${people.length} people nearby`;
+  if (sendSheet.showModal) sendSheet.showModal(); else sendSheet.setAttribute('open', '');
+}
+function manyDeliver(key, files) {
+  const p = manyPending.get(key);
+  if (!p) { toast('Pick who gets it first.'); return; }
+  sendToMany(p.everyone ? nearList() : p.people, files, p.everyone); // everyone: whoever is here now
+}
+// Each batch's transfers, newest per person (one pass over all transfers)
+function manyIndex() {
+  const ix = new Map();
+  for (const x of xfers.values()) if (x.dir === 'out' && x.many) {
+    let m = ix.get(x.many); if (!m) ix.set(x.many, m = new Map());
+    const had = m.get(x.fid); if (!had || had.at <= x.at) m.set(x.fid, x);
+  }
+  return ix;
+}
+const manySoon = () => { if (!manyTimer) manyTimer = setTimeout(manyStep, 60); };
+function manyStep() {
+  manyTimer = null;
+  const ix = manyIndex(), now = Date.now(), present = nearOn() ? nearList() : [];
+  const here = manyHere(nearOn() ? nearby.values() : [], now);
+  let busy = false;
+  const load = { active: 0, asking: 0 }; // over all batches: they share one phone's upload
+  for (const b of manyBatches.values()) {
+    const xs = ix.get(b.id) || new Map(), l = manyLoad(b, p => xs.get(p.id) || null, now);
+    load.active += l.active; load.asking += l.asking;
+  }
+  for (const b of manyBatches.values()) {
+    const xs = ix.get(b.id) || new Map();
+    if (b.cancelled) { for (const x of xs.values()) if (!MANY_DONE.includes(x.state)) manyStop(x); continue; } // one that was still being set up
+    for (const n of manyJoiners(b, present, now)) { b.people.push({ id: n.id, name: n.name, pub: n.pub, status: 'queued', askedAt: 0 }); b.joined++; }
+    const plan = manyPlan(b, p => xs.get(p.id) || null, p => here.has(p.id), now, load);
+    for (const p of plan.left) p.status = 'left';
+    for (const p of plan.stale) p.status = 'failed'; // startSend couldn't even start
+    for (const p of plan.ask) { p.status = 'asked'; p.askedAt = now; startSend(nearFriend(p), b.files, { many: b.id, temp: true }); } // temp: never copied to storage, even if they're a friend by now
+    for (const x of plan.go) manyRelease(x);
+    const sum = manySummary(b.people.map(p => manyStatus(p, xs.get(p.id))));
+    if (!sum.finished || manyJoinOpen(b, now)) busy = true;
+    else notice('many-' + b.id, '', 'group', sum.text, 'xfers', 'People nearby'); // the bell
+  }
+  if (busy && !manyTick) manyTick = setInterval(() => { manySoon(); renderMany(); }, 2000); // slow asks, people leaving
+  if (!busy && manyTick) { clearInterval(manyTick); manyTick = null; }
+}
+// many: the gate (sendOffer's ch.onopen). An accepted transfer in a batch waits here for a free slot.
+function manyGate(x, ch, go) {
+  if (!manyHidden(x)) return go();
+  x.manyGo = false; x.manyHeld = true; x.manyHeldAt = Date.now(); x.manyRun = { ch, go };
+  try { ch.send(JSON.stringify({ t: 'line', wait: 1 })); } catch (e) {} // their card says why nothing moves yet
+  setState(x, 'connecting', 'Accepted. In line: sending to a few people at a time…');
+  manySoon();
+}
+function manyRelease(x) {
+  const r = x.manyRun; x.manyHeld = false; x.manyRun = null;
+  if (!r || x.ch !== r.ch || r.ch.readyState !== 'open' || MANY_DONE.includes(x.state)) return; // the link went: a new one comes back through the gate
+  x.manyGo = true;
+  try { r.ch.send(JSON.stringify({ t: 'line', wait: 0 })); } catch (e) {}
+  r.go();
+}
+function manyStop(x) {
+  const f = friends[x.fid];
+  if (f) signal(f, { t: 'cancel', xid: x.xid }, !!f.temp);
+  x.manyHeld = false; x.manyRun = null;
+  closePc(x); setState(x, 'cancelled');
+}
+function manyCancel(b) {
+  b.cancelled = true;
+  const xs = manyIndex().get(b.id) || new Map();
+  for (const p of b.people) {
+    const x = xs.get(p.id);
+    if (!x) { if (p.status === 'queued' || p.status === 'asked') p.status = 'skipped'; }
+    else if (!MANY_DONE.includes(x.state)) manyStop(x);
+  }
+  manySig = ''; render();
+}
+function manyClear(b) {
+  for (const x of xfers.values()) if (x.many === b.id) xfers.delete(x.xid);
+  manyBatches.delete(b.id); manySig = ''; render();
+}
+
+// The combined card in Outgoing (many: called from render)
+function renderMany() {
+  const anchor = $('xOutGroups'); if (!anchor || !manyBatches) return;
+  let box = $('xOutMany');
+  if (!box) { box = el('div', 'xlist'); box.id = 'xOutMany'; anchor.before(box); }
+  if (manyBatches.size) manySoon();
+  const ix = manyIndex(), now = Date.now();
+  const bs = [...manyBatches.values()].sort((p, q) => q.at - p.at).map(b => {
+    const xs = ix.get(b.id) || new Map();
+    const ps = b.people.map(p => { const x = xs.get(p.id) || null; return { p, x, st: manyStatus(p, x) }; });
+    return { b, ps, sum: manySummary(ps.map(o => o.st)), joining: manyJoinOpen(b, now) };
+  });
+  const sig = JSON.stringify(bs.map(o => [o.b.id, o.b.open, o.b.cancelled, o.joining, o.sum.text,
+    o.b.open ? o.ps.map(({ p, x, st }) => [p.id, st, x && x.note, x && x.safety]) : 0]));
+  if (sig !== manySig) {
+    manySig = sig; box.textContent = '';
+    for (const o of bs) box.append(manyCard(o));
+  }
+  for (const o of bs) manyProgress(o); // bars and percentages, in place
+  if (bs.length) $('noOut').hidden = true;
+}
+const MANY_TEXT = { queued: 'In line to be asked', left: 'Left the Wi-Fi before being asked', skipped: 'Not sent', failed: "Couldn't start sending" };
+function manyCard({ b, ps, sum, joining }) {
+  const c = el('div', 'card many-card'), size = b.files.reduce((a, f) => a + f.size, 0);
+  const head = el('button', 'many-head'); head.type = 'button';
+  const t = el('span', 'row-text');
+  t.append(el('b', '', b.everyone ? `To everyone nearby (${sum.total})` : `To ${sum.total} people nearby`),
+    el('small', '', `${b.files.length === 1 ? b.files[0].name : b.files.length + ' files'} · ${fmtSize(size)} each`));
+  head.append(t, icon('chev', 'chev' + (b.open ? ' open' : '')));
+  head.addEventListener('click', () => { tap(); b.open = !b.open; manySig = ''; renderMany(); });
+  const s = el('div', 'many-sum', sum.text);
+  const bar = el('div', 'bar'); bar.append(el('i'));
+  c.append(head, s, bar);
+  b.ui = { s, fill: bar.firstChild, rows: new Map() };
+  if (joining) c.append(el('div', 'x-hint', 'People who open Drop on this Wi-Fi in the next few minutes are asked too.'));
+  if (b.open) {
+    const list = el('div', 'many-people');
+    for (const { p, x, st } of ps) {
+      const r = el('div', 'many-p ' + st);
+      const a = el('span', 'avatar near'); a.textContent = (p.name || '?').trim().charAt(0).toUpperCase() || '?';
+      const who = el('div', 'who'), small = el('small', 'x-status', x ? statusText(x) : MANY_TEXT[st] || '');
+      who.append(el('b', '', p.name || 'Someone'), small);
+      r.append(a, who);
+      if (x && x.safety && !MANY_DONE.includes(x.state)) { const sc = el('span', 'many-code'); sc.append(el('small', '', 'Safety code'), el('b', '', x.safety)); r.append(sc); }
+      const acts = el('div', 'many-acts');
+      const btn = (text, fn) => { const k = el('button', 'btn small quiet', text); k.type = 'button'; k.addEventListener('click', e => { e.stopPropagation(); tap(); fn(); }); acts.append(k); };
+      if (x && (x.state === 'lost' || x.state === 'waiting')) btn('Try again', () => sendOffer(x));
+      if (x && !MANY_DONE.includes(x.state)) btn('Cancel', () => manyStop(x));
+      if (!x && p.status === 'queued') btn('Skip', () => { p.status = 'skipped'; manySig = ''; render(); });
+      if (acts.childElementCount) r.append(acts);
+      list.append(r);
+      b.ui.rows.set(p.id, { x, small });
+    }
+    c.append(list);
+  }
+  const row = el('div', 'x-actions');
+  const btn = (text, cls, fn) => { const k = el('button', 'btn ' + cls, text); k.type = 'button'; k.addEventListener('click', () => { tap(); fn(); }); row.append(k); };
+  btn(b.open ? 'Hide people' : 'Show people', 'quiet', () => { b.open = !b.open; manySig = ''; renderMany(); });
+  if (!sum.finished && !b.cancelled) btn('Cancel all', 'quiet', () => { if (confirm(`Stop sending to everyone in this send? ${sum.done ? 'Those who already have it keep it.' : ''}`)) manyCancel(b); });
+  if (joining) btn("Don't ask newcomers", 'quiet', () => { b.noJoin = true; manySig = ''; render(); });
+  if (sum.finished) btn('Clear', 'quiet', () => manyClear(b));
+  c.append(row);
+  return c;
+}
+function manyProgress({ b, ps }) {
+  if (!b.ui) return;
+  let done = 0, total = 0; // of everyone who may still get it, so one finished person isn't a full bar
+  const size = b.files.reduce((a, f) => a + f.size, 0) || 1; // empty files still count as sent
+  for (const { x, st } of ps) {
+    if (['declined', 'failed', 'cancelled', 'skipped', 'left'].includes(st)) continue;
+    total += size; done += st === 'done' ? size : Math.min((x && x.done) || 0, size);
+  }
+  b.ui.fill.style.width = (total ? Math.round(100 * done / total) : 0) + '%';
+  for (const [, r] of b.ui.rows) if (r.x) { const tx = statusText(r.x); if (r.small.textContent !== tx) r.small.textContent = tx; }
+}
+
+// Send to… → People near me (many: friendPicker): "Everyone nearby (N)" and "Pick several…"
+function manyNearRows(ns, ctx) {
+  if (ns.length < 2) return [];
+  return [
+    ctx.row(ctx.round('group', 'blue'), `Everyone nearby (${ns.length})`, 'Each person checks the safety code and accepts',
+      () => { ctx.close(); manyChoose(nearList(), ctx.files, true); }),
+    ctx.row(ctx.round('check', 'green'), 'Pick several…', 'Tick the people who should get it', () => manyPickPage(ns, ctx)),
+  ];
+}
+function manyPickPage(ns, ctx) {
+  const picked = new Set();
+  const go = el('button', 'btn many-go', 'Tick the people'); go.type = 'button'; go.disabled = true;
+  const label = () => { go.disabled = !picked.size; go.textContent = !picked.size ? 'Tick the people' : picked.size === 1 ? `Send to ${[...picked][0].name}` : `Send to ${picked.size} people`; };
+  const items = ns.map(n => {
+    const b = el('button', 'lrow many-pick'); b.type = 'button';
+    const a = el('span', 'avatar near'); a.textContent = n.name.trim().charAt(0).toUpperCase() || '?';
+    const t = el('span', 'row-text'); t.append(el('b', '', n.name), el('small', '', 'Nearby, on your network'));
+    const tick = el('span', 'many-tick'); tick.append(icon('check'));
+    b.append(a, t, tick);
+    b.addEventListener('click', () => { tap(); if (picked.has(n)) picked.delete(n); else picked.add(n); b.classList.toggle('on', picked.has(n)); label(); });
+    return b;
+  });
+  go.addEventListener('click', () => { if (!picked.size) return; tap(); ctx.close(); manyChoose([...picked], ctx.files, false); });
+  ctx.page('Pick people nearby', 'Each one gets their own encrypted copy and accepts after checking the safety code.', [...items, go], true);
+}
+// Share the scan (many: openScanShare): an "Everyone" tile in front of the nearby people
+var manyScanAll = false;
+function manyScanTiles(near) {
+  manyScanAll = false;
+  const box = $('ssNear'); if (!box || near.length < 2) return;
+  const tiles = [...box.children];
+  const b = el('button', 'ss-p many-all'); b.type = 'button';
+  const a = el('span', 'avatar grp'); a.append(icon('group'));
+  const tick = el('span', 'ss-tick'); tick.append(icon('check'));
+  b.append(a, tick, el('span', '', `Everyone (${near.length})`));
+  b.title = 'Everyone with Drop open on your Wi-Fi. Each person accepts after checking the safety code.';
+  b.addEventListener('click', () => {
+    tap(); manyScanAll = !manyScanAll; b.classList.toggle('on', manyScanAll);
+    near.forEach((n, i) => { const f = nearFriend(n); if (manyScanAll) ssPicked.add(f); else ssPicked.delete(f); tiles[i] && tiles[i].classList.toggle('on', manyScanAll); });
+    ssSendLabel();
+  });
+  for (const t of tiles) t.addEventListener('click', () => { if (manyScanAll && !t.classList.contains('on')) { manyScanAll = false; b.classList.remove('on'); } });
+  box.prepend(b);
+}
+// Send the scan (many: ssSend): the nearby people go as one paced batch, friends as before
+function manySplitSend(who, files) {
+  const near = who.filter(f => f.near && f.temp), rest = who.filter(f => !(f.near && f.temp));
+  for (const p of rest) startSend(p, files);
+  if (near.length > 1 || manyScanAll) sendToMany(manyScanAll ? nearList() : near, files, manyScanAll);
+  else for (const p of near) startSend(p, files);
+  manyScanAll = false;
+}
+
+// Receiving (many: card, onOffer): decline everything from one nearby sender, and turn away the
+// rest of their offers until Drop is reopened
+function manyDeclineAllBtn(x, btn) {
+  const f = friends[x.fid];
+  if (!f || !f.near || !f.temp) return;
+  const b = btn(`Decline all from ${nameOf(f)}`, 'quiet', () => manyDeclineAll(f.id));
+  b.title = `Declines everything ${nameOf(f)} is offering, and turns away their offers until you reopen Drop.`;
+}
+function manyDeclineAll(fid) {
+  manyMuted.add(fid);
+  let n = 0;
+  for (const x of [...xfers.values()]) if (x.dir === 'in' && x.fid === fid && x.state === 'asked') { decline(x); n++; }
+  toast(`Declined ${n === 1 ? 'it' : n + ' offers'} from ${nameOf(friends[fid])}. Their offers are turned away until you reopen Drop. You can also turn off Nearby in Settings.`);
+}
+function manyMutedOffer(f, m) {
+  if (!f.near || !manyMuted.has(f.id)) return false;
+  signal(f, { t: 'decline', xid: m.xid }, !!f.temp);
+  return true;
+}
+// ================================================================ end of SEND TO EVERYONE NEARBY
+
 // ---------------------------------------------------------------- mark up a photo before sending
 // Crop (drag a box), turn, draw (pick a colour), blur (drag over a part: it's pixelated). Undo
 // steps back. The edited photo is sent as a JPEG; untouched, the original goes as it was.
@@ -3683,7 +4045,7 @@ function openScanShare(file, pages) {
   $('ssMeta').textContent = `PDF · ${pages} ${pages === 1 ? 'page' : 'pages'} · ${fmtSize(file.size)}` + (file.locked ? ' · locked with a password (tell them the password another way)' : '');
   const fs = confirmedFriends(), favs = fs.filter(f => f.fav), rest = fs.filter(f => !f.fav), near = nearList();
   const fill = (id, list, isNear) => { const box = $(id); box.textContent = ''; for (const f of list) box.append(ssPerson(isNear ? nearFriend(f) : f, isNear)); };
-  fill('ssFavs', favs); fill('ssFriends', rest); fill('ssNear', near, true);
+  fill('ssFavs', favs); fill('ssFriends', rest); fill('ssNear', near, true); manyScanTiles(near); // many: an Everyone tile
   $('ssFavLabel').hidden = !favs.length; $('ssFriendLabel').hidden = !rest.length; $('ssNearLabel').hidden = !near.length;
   $('ssFriendLabel').textContent = favs.length ? 'Other friends' : 'Friends';
   $('ssNoPeople').hidden = !!(fs.length || near.length);
@@ -3695,7 +4057,7 @@ $('ssSend').addEventListener('click', () => {
   if (!ssPicked.size) return;
   const f = ssCurrent(), who = [...ssPicked];
   ssSheet.close();
-  for (const p of who) startSend(p, [f]); // each one gets their own transfer
+  manySplitSend(who, [f]); // each one gets their own transfer (many: nearby people go as one paced batch)
   if (who.length > 1) toast(`Sending ${f.name} to ${who.length} people.`);
 });
 $('ssLink').addEventListener('click', () => { const f = ssCurrent(); ssSheet.close(); createShare([f]); });
@@ -4492,6 +4854,7 @@ async function noticeDrop(key, forGood = false) {
 }
 // A transfer changed state (setState): offered, then how it ended
 function noticeXfer(x) {
+  if (manyHidden(x)) return; // sent to everyone nearby: one entry for the whole batch (manyStep)
   const k = 'x-' + x.xid, n = x.meta.length, what = n === 1 ? x.meta[0].name : `${n} files`;
   const f = friends[x.fid], who = nameOf(f || { name: x.fromName });
   if (x.state !== 'asked') noticeDrop(k + '-ask');
