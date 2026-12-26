@@ -77,6 +77,7 @@ try {
   const moved = (m.at(-1)?.lat - m[0]?.lat) * 111320;
   console.log(`     with the app closed${droid ? ' and the screen off' : ''}: ${m.length} positions in 75 s, longest gap ${(max / 1000).toFixed(1)} s, moved ${Math.round(moved)} m`);
   assert.ok(m.length >= 12, 'about one every 5 seconds or better'); assert.ok(max < 13000); assert.ok(moved > 400);
+  if (droid) console.log(`     where the phone went last: ${fixes.slice(-8).map(f => f.toFixed(5)).join(' ')}; what the friend has: ${m.slice(-3).map(x => x.lat.toFixed(5)).join(' ')}`);
   if (droid) assert.ok(fixes.slice(-8).some(f => Math.abs(f - m.at(-1).lat) < 0.00003), 'the last position is where the phone really is');
   assert.ok(m.every(x => x.sid === s1.sid && x.until === s1.until && Math.abs(x.rx - x.at) < 20000));
   assert.ok(notes.some(n => n.loc && n.loc.sid === s1.sid && typeof n.loc.lat === 'number'));

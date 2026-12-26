@@ -46,22 +46,24 @@ const kill = async () => { sh('am force-stop ' + APP); await W(1500); };
 const setup = p => p.run(`if (!__drop.me()) { delete window.PublicKeyCredential; for (let i = 0; i < 40 && $('setup').hidden; i++) await W(250); $('setupForm').requestSubmit(); for (let i = 0; i < 60 && !__drop.me(); i++) await W(250); } await W(1500); return { id: __drop.me().id, pub: __drop.me().pub }`);
 const befriend = (p, o, name) => p.run(`__drop.friends()['${o.id}'] = { id: '${o.id}', name: '${name}', pub: '${o.pub}', confirmed: true, added: Date.now() }; dispatchEvent(new Event('online')); __drop.setPush && 0; return 1`);
 const save = p => p.run(`await new Promise((res, j) => { const r = indexedDB.open('pr-drop', 1); r.onerror = j; r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put(__drop.friends(), 'friends'); t.oncomplete = res; t.onerror = j; }; }); return 1`);
-const press = (p, text, within = 'body') => p.run(`for (let i = 0; i < 60; i++) { const b = [...document.querySelectorAll('${within} button')].find(b => b.offsetParent && b.textContent.trim().startsWith('${text}')); if (b) { b.click(); return 1; } await W(500); } throw new Error('no button ${text}: ' + [...document.querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.textContent.trim()).join(' / ').slice(0, 400))`);
+const press = (p, text, within = 'body') => p.run(`for (let i = 0; i < 60; i++) { const b = [...document.querySelectorAll('${within} button')].find(b => b.offsetParent && b.textContent.includes('${text}')); if (b) { b.click(); return 1; } await W(500); } throw new Error('no button ${text}: ' + [...document.querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.textContent.trim()).join(' / ').slice(0, 400))`);
 const xfer = (p, name) => p.run(`const x = [...__drop.xfers.values()].reverse().find(x => x.meta[0].name === '${name}'); return x ? { state: x.state, done: x.done, total: x.total, note: x.note } : null`);
 const services = () => sh(`dumpsys activity services ${APP}`), notes = () => sh('dumpsys notification --noredact');
-const taskOf = () => (/#(\d+)/.exec((sh('dumpsys activity recents').split('\n').find(l => l.includes(APP) && /Task\{/.test(l)) || '')) || [])[1];
+const taskOf = () => (/Task\{\S+ #(\d+)/.exec((sh('dumpsys activity recents').split('\n').find(l => l.includes(APP) && /Task\{/.test(l)) || '')) || [])[1];
 
 let chrome; const failed = [];
 const HALF = { files: ['receive', 'background', 'share in', 'share out, camera, back'], system: ['notifications', 'a new app', 'updates'] }[process.argv[2]];
-const part = async (name, f) => { if (HALF && !HALF.includes(name)) return; try { await f(); } catch (e) { failed.push(name); console.log(`FAILED ${name}: ${e.message}`); try { shot('failed-' + failed.length); } catch (x) {} console.log(adb('logcat', '-d', '-b', 'crash').slice(-3000)); console.log(adb('logcat', '-d', '-t', '1500').split('\n').filter(l => /houseofchirag|chromium|UnifiedPush|GCM|ForegroundService/i.test(l)).slice(-25).join('\n')); } };
+const part = async (name, f) => { if (HALF && !HALF.includes(name)) return; try { await f(); } catch (e) { failed.push(name); console.log(`FAILED ${name}: ${e.message}`); try { shot('failed-' + failed.length); } catch (x) {} console.log(adb('logcat', '-d', '-b', 'crash').slice(-1500)); console.log(adb('logcat', '-d', '-t', '1500').split('\n').filter(l => /houseofchirag|chromium|UnifiedPush|ForegroundService/i.test(l) && !/cr_Video|WindowManager|GcmTask|sandboxed/.test(l)).slice(-14).join('\n')); } };
 try {
-  sh('settings put global hide_error_dialogs 1');
+  sh('settings put global hide_error_dialogs 1'); sh('am set-debug-app --persistent com.android.chrome');
+  sh(`echo '_ --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line`); // no welcome screens
   for (let i = 0, calm = 0; i < 40 && calm < 3; i++) { calm = parseFloat(sh('cat /proc/loadavg')) < 4 ? calm + 1 : 0; await W(3000); }
   chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--remote-debugging-port=9444', '--user-data-dir=' + fs.mkdtempSync(os.tmpdir() + '/drop-'), '--disable-features=WebRtcHideLocalIpsWithMdns', SITE + '/'], { stdio: 'ignore' });
   await start(); await until('the friend\u2019s Drop', () => pc.run('return !!window.__drop'));
   console.log('     ' + await phone.run('return navigator.userAgent'));
   const me = await setup(phone), them = await setup(pc);
   await befriend(phone, them, 'Asha'); await befriend(pc, me, 'Ravi'); await save(phone); await save(pc);
+  await kill(); await start(); await phone.run(`for (let i = 0; i < 40 && !__drop.me(); i++) await W(300); return 1`); // Drop reads its friends from its own storage
   await phone.run(`localStorage.setItem('drop-autoSave', 'true'); return 1`);
   shot('home'); assert.ok(!asked.includes('/drop.js') && !asked.includes('/'), 'Drop came from inside the app: ' + asked); ok('Drop opens from inside the app, not from the internet');
   console.log('     ' + JSON.stringify(await phone.run(`return { standalone: navigator.standalone, notif: Notification.permission, passkeys: 'credentials' in navigator, opfs: !!(await navigator.storage.getDirectory()), persisted: await navigator.storage.persisted() }`)));
@@ -89,11 +91,11 @@ try {
   await part('share in', async () => {
     await start(); await W(3000);
     sh(`am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com/a-link -n ${APP}/.MainActivity`); await W(2500); shot('share-in');
-    await press(phone, 'Asha', 'dialog[open]'); await press(pc, 'Accept'); await until('the link to arrive', async () => (await xfer(pc, 'Shared link.txt'))?.state === 'done', 60000); ok('a link shared from another app is sent to a friend');
+    await press(phone, 'Share to friends', 'dialog[open]'); await press(phone, 'Asha', 'dialog[open]'); await press(pc, 'Accept'); await until('the link to arrive', async () => (await xfer(pc, 'Shared link.txt'))?.state === 'done', 60000); ok('a link shared from another app is sent to a friend');
     const png = fs.readFileSync('web/icons/icon-512.png'); fs.writeFileSync('photo.png', png); adb('push', 'photo.png', '/sdcard/Pictures/photo.png'); sh('content call --uri content://media --method scan_file --arg /sdcard/Pictures/photo.png'); await W(2000);
     const id = (/_id=(\d+)/.exec(sh(`content query --uri content://media/external/images/media --projection _id --where "_display_name='photo.png'"`)) || [])[1]; assert.ok(id, 'the photo is in the gallery');
     console.log('     ' + sh(`am start -W -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/${id} -d content://media/external/images/media/${id} --grant-read-uri-permission -n ${APP}/.MainActivity`).trim().split('\n').slice(0, 3).join(' | '));
-    await press(phone, 'Asha', 'dialog[open]'); await press(pc, 'Accept'); await until('the photo to arrive', async () => { const x = await xfer(pc, 'photo.png'); return x && x.state === 'done' && x.total === png.length; }, 60000); ok('a photo shared from the gallery is sent to a friend');
+    await press(phone, 'Share to friends', 'dialog[open]'); await press(phone, 'Asha', 'dialog[open]'); await press(pc, 'Accept'); await until('the photo to arrive', async () => { const x = await xfer(pc, 'photo.png'); return x && x.state === 'done' && x.total === png.length; }, 60000); ok('a photo shared from the gallery is sent to a friend');
   });
 
   await part('share out, camera, back', async () => {
@@ -102,7 +104,7 @@ try {
     assert.equal(await phone.run(`const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); const n = s.getTracks().map(t => t.kind).sort().join(); s.getTracks().forEach(t => t.stop()); return n`), 'audio,video'); ok('the camera and microphone work');
     await phone.run(`$('settingsBtn').click(); await W(800); return 1`); const before = await phone.run(`return document.querySelectorAll('dialog[open]').length`); shot('settings'); sh('input keyevent KEYCODE_BACK'); await W(1200);
     if (before) assert.equal(await phone.run(`return document.querySelectorAll('dialog[open]').length`), before - 1, 'Back closes what is on top');
-    sh('input keyevent KEYCODE_BACK'); await W(1500); assert.ok(!sh('dumpsys activity activities | grep -i resumed').includes(APP), 'Back leaves Drop'); await start(); assert.ok(await phone.run('return !!__drop.me()')); ok(`Back ${before ? 'closes the sheet, then ' : ''}leaves Drop, which stays as it was`);
+    sh('input keyevent KEYCODE_BACK'); await W(2500); assert.ok(!sh('dumpsys activity activities | grep -i resumed').includes(APP), 'Back leaves Drop'); await start(); assert.ok(await phone.run('return !!__drop.me()')); ok(`Back ${before ? 'closes the sheet, then ' : ''}leaves Drop, which stays as it was`);
   });
 
   await part('notifications', async () => {

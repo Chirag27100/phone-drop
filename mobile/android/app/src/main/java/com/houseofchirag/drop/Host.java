@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.MutableContextWrapper;
@@ -130,7 +131,8 @@ final class Host {
         case "share": {
           List<String> t = new ArrayList<>(); JSONArray a = o.getJSONArray("files"); for (int i = 0; i < a.length(); i++) t.add(a.getString(i));
           if (screen == null) { no(id, "Open Drop first."); break; }
-          screen.startActivity(Intent.createChooser(files.intent(t, o.optString("text"), o.optString("title")), null)); ok(id, null); break;
+          screen.startActivity(Intent.createChooser(files.intent(t, o.optString("text"), o.optString("title")), null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[] { new ComponentName(app, MainActivity.class) })); ok(id, null); break;
         }
         case "copy": app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Drop", o.optString("text"))); ok(id, null); break;
         case "paste": { // only while Drop is in front (Android sees to that), after a tap on Paste

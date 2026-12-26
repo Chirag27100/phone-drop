@@ -1651,6 +1651,7 @@ function pushHelp(e) {
   const name = (e && e.name) || '', msg = String((e && e.message) || '');
   if (name === 'NotAllowedError') return 'notifications are blocked for this site. Allow them in the browser or phone settings.';
   if (name === 'AbortError' || /push service|registration failed/i.test(msg)) {
+    if (window.__app) return "this phone couldn't reach Android's push service. It needs Google Play services and internet; phones without Google services (e.g. newer Huawei) can't receive these.";
     if (isAndroid) return "this browser couldn't reach its push service. Use Chrome (or Samsung Internet) with Google Play services on. "
       + "In Brave: Settings → Privacy → turn on \"Use Google services for push messaging\". Phones without Google services (e.g. newer Huawei) can't receive these.";
     return "this browser couldn't reach its push service. Try Chrome, Edge, Firefox or Safari.";
@@ -1866,7 +1867,7 @@ function card(x) {
       btn('Save to Gallery', '', () => saveAll(x, false));
       if (canShare) btn('Share…', 'quiet', () => saveAll(x, true));
       hint = 'Saved into the Download album (Gallery, or Google Photos → Library → On this device).'
-        + (canShare ? ' If Chrome says it can’t download, tap Share… and pick Files or Gallery.' : '');
+        + (canShare && !window.__app ? ' If Chrome says it can’t download, tap Share… and pick Files or Gallery.' : '');
     } else {
       btn('Download', '', () => saveAll(x, false));
       if (window.showDirectoryPicker) btn('Save to folder…', 'quiet', () => saveToFolder(x));
