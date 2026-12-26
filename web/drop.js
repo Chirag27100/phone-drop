@@ -761,7 +761,8 @@ async function useInvite(o) {
 const xfers = new Map(); // xid -> transfer
 let wakeLock = null;
 async function keepAwake() {
-  const busy = [...xfers.values()].some(x => ['connecting', 'sending', 'receiving'].includes(x.state));
+  const busy = [...xfers.values()].some(x => ['connecting', 'sending', 'receiving'].includes(x.state))
+    || !!(locShares && locShares.size) || !!lm; // sharing our location, or watching someone's on the map
   try {
     if (busy && !wakeLock && 'wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
     else if (!busy && wakeLock) { await wakeLock.release(); wakeLock = null; }
@@ -5328,8 +5329,8 @@ var LOC = (() => {
   const MIN = 60e3;
   const DURATIONS = [15 * MIN, 60 * MIN, 8 * 60 * MIN];
   const MAX_DUR = 8 * 60 * MIN;
-  const HEARTBEAT = 45e3;   // send at least this often while on screen (even standing still)
-  const MIN_GAP = 10e3;     // and never more often than this
+  const HEARTBEAT = 20e3;   // send at least this often while on screen (even standing still)
+  const MIN_GAP = 3e3;      // and never more often than this
   const NOTE_GAP = 2 * MIN; // mailbox note for a friend who isn't online: at most this often
   const SID = /^[A-Za-z0-9_-]{6,24}$/;
   const num = v => typeof v === 'number' && Number.isFinite(v);
@@ -5346,7 +5347,7 @@ var LOC = (() => {
     const gap = now - sent.sentAt;
     if (gap >= HEARTBEAT) return true;
     if (gap < MIN_GAP) return false;
-    if (dist(sent, fix) >= Math.max(25, Math.min(fix.acc || 0, 100))) return true; // moved meaningfully
+    if (dist(sent, fix) >= Math.max(8, Math.min(fix.acc || 0, 60))) return true; // moved, and more than the fix's own error
     return num(sent.acc) && num(fix.acc) && fix.acc < sent.acc / 2;              // or a much sharper fix
   }
   // What we send: a position rounded to ~10 cm, accuracy in whole metres
@@ -5386,7 +5387,7 @@ var LOC = (() => {
     return merge(cur, clean(loc, now), ts, now);
   }
   function stopped(cur, sid) { return cur && cur.sid === sid ? null : cur; }
-  // Normal links that open the Maps app (no map tiles in Drop: nothing loaded from a map server)
+  // Normal links that open the Maps app (a fixed spot: the live one is the map in Drop)
   function mapsUrl(lat, lon, label, apple) {
     const ll = `${lat.toFixed(6)},${lon.toFixed(6)}`;
     return apple ? `https://maps.apple.com/?ll=${ll}&q=${encodeURIComponent(label || 'Location')}`
@@ -5409,7 +5410,31 @@ var LOC = (() => {
     if (!num(acc)) return '';
     return acc < 1000 ? `within ${Math.max(1, Math.round(acc))} m` : `within ${(acc / 1000).toFixed(acc < 10e3 ? 1 : 0)} km`;
   }
-  return { DURATIONS, MAX_DUR, HEARTBEAT, MIN_GAP, NOTE_GAP, dist, shouldSend, payload, clean, merge, fromNote, stopped, mapsUrl, ago, left, accText };
+  // The map: Web Mercator, in pixels at a zoom level (the whole world is 256 * 2^z across)
+  function project(lat, lon, z) {
+    const n = 256 * 2 ** z, s = Math.sin(Math.max(-85.05, Math.min(85.05, lat)) * Math.PI / 180);
+    return { x: (lon + 180) / 360 * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n };
+  }
+  function unproject(x, y, z) {
+    const n = 256 * 2 ** z, lon = x / n * 360 - 180;
+    return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * Math.max(0, Math.min(n, y)) / n))) * 180 / Math.PI, lon: ((lon + 180) % 360 + 360) % 360 - 180 };
+  }
+  const metresPerPx = (lat, z) => 40075016.7 * Math.cos(lat * Math.PI / 180) / (256 * 2 ** z);
+  // Which map pictures (at level tz) cover a w x h view centred on c, seen at zoom z
+  function tiles(c, w, h, z, tz) {
+    const s = 256 * 2 ** (z - tz), n = 2 ** tz, out = [];
+    for (let y = Math.max(0, Math.floor((c.y - h / 2) / s)); y <= Math.min(n - 1, Math.floor((c.y + h / 2) / s)); y++)
+      for (let x = Math.floor((c.x - w / 2) / s); x <= Math.floor((c.x + w / 2) / s); x++) out.push({ x, y, wx: (x % n + n) % n, key: `${tz}/${x}/${y}` });
+    return out;
+  }
+  // km/h over the last half minute of their path (0: standing still, or not enough to tell)
+  function speed(pts, now) {
+    const p = pts.filter(q => now - q.at < 30e3); if (p.length < 2) return 0;
+    let d = 0; for (let i = 1; i < p.length; i++) d += dist(p[i - 1], p[i]);
+    const t = (Math.max(p[p.length - 1].at, now - 5e3) - p[0].at) / 1000;
+    return t >= 3 ? d / t * 3.6 : 0;
+  }
+  return { project, unproject, metresPerPx, tiles, speed, DURATIONS, MAX_DUR, HEARTBEAT, MIN_GAP, NOTE_GAP, dist, shouldSend, payload, clean, merge, fromNote, stopped, mapsUrl, ago, left, accText };
 })();
 // LOC-PURE-END
 
@@ -5478,16 +5503,17 @@ function locOnError(e) {
     for (const fid of [...locShares.keys()]) locEnd(fid, true);
   }
 }
-const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 };
+const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 };
 function locWatchOn() {
   if (locWatch !== null || !locShares.size || document.hidden || !navigator.geolocation) return;
   locWatch = navigator.geolocation.watchPosition(locOnFix, locOnError, GEO_OPTS);
-  if (!locTimer) locTimer = setInterval(locTick, 15000);
+  if (!locTimer) locTimer = setInterval(locTick, 8000);
+  keepAwake(); // a phone that locks itself stops sharing
 }
 function locWatchOff() {
   if (locWatch !== null) { try { navigator.geolocation.clearWatch(locWatch); } catch (e) {} locWatch = null; }
 }
-// Every 15 s: end what ran out, keep sending while standing still, refresh the banner
+// Every 8 s: end what ran out, keep sending while standing still, refresh the banner
 function locTick() {
   const now = Date.now();
   for (const [fid, s] of locShares) {
@@ -5497,7 +5523,7 @@ function locTick() {
   }
   if (!locShares.size) return;
   if (!document.hidden) {
-    if (!locFix || now - locFix.at > 40e3) navigator.geolocation.getCurrentPosition(locOnFix, () => {}, { ...GEO_OPTS, maximumAge: 30000 });
+    if (!locFix || now - locFix.at > 15e3) navigator.geolocation.getCurrentPosition(locOnFix, () => {}, GEO_OPTS);
     for (const [fid, s] of locShares) if (LOC.shouldSend(s.sent, locFix, now) || (!s.sent && !locFix && now - (s.startAt || 0) > 30e3)) locSend(fid);
   }
   locBanner();
@@ -5532,7 +5558,7 @@ function locEnd(fid, quiet = false, gone = false) {
     stop();
   }
   locWipeNotes();
-  if (!locShares.size) { locWatchOff(); clearInterval(locTimer); locTimer = null; locFix = null; }
+  if (!locShares.size) { locWatchOff(); clearInterval(locTimer); locTimer = null; locFix = null; keepAwake(); }
   if (!quiet && f) toast(`Stopped sharing your location with ${nameOf(f)}.`);
   locBanner(); renderLocFriend();
 }
@@ -5600,8 +5626,8 @@ function openLocSheet(f) {
   locFor = f.id;
   $('locWho').textContent = `${nameOf(f)} will see where you are on a map, until the time runs out or you tap Stop. Nobody else can: it's encrypted for them alone.`;
   $('locLimit').textContent = isIOS
-    ? 'Keep Drop open and on screen. iPhone stops a web page from using location when you switch apps or lock the phone: sharing pauses, and they see your last known location until you come back.'
-    : 'Keep Drop open and on screen. A web page can only use location while it’s showing: if you switch apps or lock the phone, sharing pauses and they see your last known location until you come back.';
+    ? 'Keep Drop open: it keeps the screen on for you, which uses more battery. iPhone stops a web page from using location when you switch apps or lock the phone: sharing pauses, and they see your last known location until you come back.'
+    : 'Keep Drop open: it keeps the screen on for you, which uses more battery. A web page can only use location while it’s showing: if you switch apps or lock the phone, sharing pauses and they see your last known location until you come back.';
   const sh = $('locSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
 }
 document.querySelectorAll('#locSheet [data-loc-min]').forEach(b => b.addEventListener('click', () => {
@@ -5617,6 +5643,9 @@ var locIn = {};
 (() => { const now = Date.now(); for (const [fid, s] of Object.entries(pref('locIn', {}) || {})) if (s && s.until > now) locIn[fid] = s; })();
 function locSet(fid, next) {
   const had = locIn[fid];
+  if (had && !next) locOver.add(had.sid);
+  if (next && locOver.has(next.sid)) return; // it ended: this one was still on its way
+  locTrack(fid, next); lmMoved(fid, next);
   if (next) locIn[fid] = next; else delete locIn[fid];
   setPref('locIn', locIn); // on this phone only, and gone once sharing ends
   if (had && (!next || next.sid !== had.sid)) noticeDrop('loc-' + had.sid);
@@ -5637,16 +5666,146 @@ function gotLocNote(f, loc, ts) {
   const cur = locIn[f.id] || null, next = LOC.fromNote(cur, loc, ts || 0, Date.now());
   if (next !== cur) locSet(f.id, next);
 }
+// -- the live map: a dot that moves as they do. Map pictures (OpenStreetMap) load only while it's
+// open, straight from the viewer's phone, so the provider sees the area looked at but never who is
+// sharing, or that anyone is. Their path is kept in memory only, and goes when sharing ends.
+var locTrail = {};        // fid -> { sid, pts: [{ lat, lon, at }] }
+var locOver = new Set();  // shares that ended: a late position doesn't bring one back
+var lm = null;            // the open map: { fid, sid, z, c, dot, follow, ended, raf }
+const lmBox = $('lmMap'), lmTiles = new Map(); // 'z/x/y' -> img
+function locTrack(fid, s) {
+  if (!s || typeof s.lat !== 'number') { if (!s) delete locTrail[fid]; return; }
+  let t = locTrail[fid];
+  if (!t || t.sid !== s.sid) t = locTrail[fid] = { sid: s.sid, pts: [] };
+  const last = t.pts[t.pts.length - 1];
+  if (last && (s.at <= last.at || (LOC.dist(last, s) < 3 && t.pts.length > 1))) { if (last && s.at > last.at) last.at = s.at; return; }
+  t.pts.push({ lat: s.lat, lon: s.lon, at: s.at });
+  if (t.pts.length > 600) t.pts.splice(1, 1);
+}
+function openLiveMap(fid) {
+  const s = locIn[fid], f = friends[fid];
+  if (!s || !f || typeof s.lat !== 'number') return;
+  lm = { fid, sid: s.sid, z: 16, c: { lat: s.lat, lon: s.lon }, dot: { lat: s.lat, lon: s.lon }, acc: s.acc, follow: true, ended: false, raf: 0, bad: 0 };
+  $('lmTitle').textContent = nameOf(f);
+  const d = $('lmDot'); d.textContent = ''; d.append(avatarOf({ ...f, confirmed: false }));
+  const sh = $('mapSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');
+  lmDraw(); lmStatus(); keepAwake();
+}
+// A new position (or the end) for the friend on the map: glide there, about as WhatsApp does
+function lmMoved(fid, s) {
+  if (!lm || lm.fid !== fid) return;
+  if (!s) { lm.ended = true; lmStatus(); return; }
+  if (s.sid !== lm.sid) { lm.sid = s.sid; lm.ended = false; }
+  if (typeof s.lat !== 'number') { lmStatus(); return; }
+  cancelAnimationFrame(lm.raf);
+  const from = { ...lm.dot }, to = { lat: s.lat, lon: s.lon }, m = lm, t0 = performance.now();
+  m.acc = s.acc;
+  const step = t => {
+    if (lm !== m) return;
+    const k = Math.min(1, Math.max(0, (t - t0) / 1000)), e = k * (2 - k);
+    m.dot = { lat: from.lat + (to.lat - from.lat) * e, lon: from.lon + (to.lon - from.lon) * e };
+    if (m.follow) m.c = { ...m.dot };
+    lmDraw();
+    if (k < 1) m.raf = requestAnimationFrame(step);
+  };
+  if (document.hidden || LOC.dist(from, to) > 3000) step(t0 + 1000); else m.raf = requestAnimationFrame(step);
+  lmStatus();
+}
+function lmDraw() {
+  if (!lm) return;
+  const w = lmBox.clientWidth, h = lmBox.clientHeight;
+  if (!w || !h) return;
+  const c = LOC.project(lm.c.lat, lm.c.lon, lm.z), at = (la, lo) => { const p = LOC.project(la, lo, lm.z); return { x: p.x - c.x + w / 2, y: p.y - c.y + h / 2 }; };
+  // the pictures this view needs; ones from the previous zoom stay underneath until these are in
+  const tz = Math.max(2, Math.min(19, Math.round(lm.z))), need = LOC.tiles(c, w, h, lm.z, tz);
+  const want = new Set(need.map(t => t.key));
+  for (const t of need) if (!lmTiles.has(t.key)) {
+    const i = new Image(256, 256);
+    i.alt = ''; i.draggable = false; i.referrerPolicy = 'strict-origin-when-cross-origin'; // OpenStreetMap asks which site it's for (only drop's address is sent)
+    i.tz = tz; i.tx = t.x; i.ty = t.y;
+    i.addEventListener('load', () => { i.ok = true; i.classList.add('in'); if (lm) { lm.bad = 0; lmStatus(); lmDraw(); } });
+    i.addEventListener('error', () => { i.remove(); if (lm) { lm.bad++; lmStatus(); } setTimeout(() => { if (lmTiles.get(t.key) === i) lmTiles.delete(t.key); }, 8000); });
+    i.src = `https://tile.openstreetmap.org/${tz}/${t.wx}/${t.y}.png`;
+    lmTiles.set(t.key, i); $('lmTiles').append(i);
+  }
+  const loading = need.some(t => !lmTiles.get(t.key).ok);
+  for (const [k, i] of lmTiles) {
+    if (!want.has(k) && (i.tz === tz || !loading || !i.ok)) { i.remove(); lmTiles.delete(k); continue; }
+    const s = 256 * 2 ** (lm.z - i.tz);
+    i.style.transform = `translate(${i.tx * s - c.x + w / 2}px, ${i.ty * s - c.y + h / 2}px) scale(${s / 256 + 0.002})`;
+    i.style.zIndex = i.tz === tz ? 1 : 0;
+  }
+  const p = at(lm.dot.lat, lm.dot.lon);
+  $('lmDot').style.transform = `translate(${p.x}px, ${p.y}px)`;
+  const r = Math.min(4000, (lm.acc || 0) / LOC.metresPerPx(lm.dot.lat, lm.z)), a = $('lmAcc');
+  a.setAttribute('cx', p.x); a.setAttribute('cy', p.y); a.setAttribute('r', r > 14 ? r : 0);
+  const pts = (locTrail[lm.fid] || { pts: [] }).pts.slice(0, -1).map(q => at(q.lat, q.lon)); pts.push(p);
+  $('lmPath').setAttribute('points', pts.length > 1 ? pts.map(q => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(' ') : '');
+  $('lmCentre').hidden = lm.follow;
+}
+function lmStatus() {
+  if (!lm) return;
+  const s = locIn[lm.fid], live = $('lmLive');
+  if (lm.ended || !s) {
+    live.textContent = 'Ended'; live.className = 'lm-live off';
+    $('lmInfo').textContent = 'They stopped sharing, or the time ran out. This is where they were last.'; $('lmLeft').textContent = '';
+    return;
+  }
+  const age = Date.now() - s.at, on = !s.paused && age < 90000;
+  live.textContent = s.paused ? 'Paused' : on ? 'Live' : 'Waiting'; live.className = 'lm-live' + (on ? '' : ' off');
+  const kmh = on ? LOC.speed((locTrail[lm.fid] || { pts: [] }).pts, Date.now()) : 0;
+  $('lmInfo').textContent = [age < 60000 ? `Updated ${Math.max(0, Math.round(age / 1000))} s ago` : `Updated ${LOC.ago(age)}`, LOC.accText(s.acc), kmh >= 2 ? `${Math.round(kmh)} km/h` : ''].filter(Boolean).join(' \u00b7 ')
+    + (s.paused ? '. Their Drop isn\u2019t on screen, so this is the last place it saw them.' : lm.bad > 3 ? '. The map pictures aren\u2019t loading: check your internet.' : '');
+  $('lmLeft').textContent = LOC.left(s.until - Date.now());
+}
+setInterval(() => { if (lm) lmStatus(); }, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && lm) keepAwake(); }); // the browser drops it when we're hidden
+function lmZoom(dz, x, y) { // around a point on the map (or the dot, while following)
+  if (!lm) return;
+  const w = lmBox.clientWidth, h = lmBox.clientHeight, z = Math.max(3, Math.min(19, lm.z + dz));
+  if (lm.follow || x === undefined) { x = w / 2; y = h / 2; }
+  const c = LOC.project(lm.c.lat, lm.c.lon, lm.z), k = 2 ** (z - lm.z), ox = x - w / 2, oy = y - h / 2;
+  lm.c = LOC.unproject((c.x + ox) * k - ox, (c.y + oy) * k - oy, z); lm.z = z;
+  lmDraw();
+}
+(() => { // drag to look around, pinch / wheel / double tap to zoom
+  const ps = new Map(); let gap = 0;
+  const pos = e => { const r = lmBox.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const spread = () => { const [a, b] = [...ps.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+  lmBox.addEventListener('pointerdown', e => { if (e.target.closest('button, a')) return; ps.set(e.pointerId, pos(e)); try { lmBox.setPointerCapture(e.pointerId); } catch (err) {} if (ps.size === 2) gap = spread().d; });
+  lmBox.addEventListener('pointermove', e => {
+    const o = ps.get(e.pointerId); if (!o || !lm) return;
+    const p = pos(e);
+    if (ps.size === 1) {
+      const dx = p.x - o.x, dy = p.y - o.y;
+      if (lm.follow && Math.hypot(dx, dy) < 6) return; // a tap isn't a drag
+      lm.follow = false;
+      const c = LOC.project(lm.c.lat, lm.c.lon, lm.z); lm.c = LOC.unproject(c.x - dx, c.y - dy, lm.z);
+      ps.set(e.pointerId, p); lmDraw();
+    } else if (ps.size === 2) { ps.set(e.pointerId, p); const s = spread(); lmZoom(Math.log2(s.d / gap), s.x, s.y); gap = s.d; }
+  });
+  const up = e => { ps.delete(e.pointerId); };
+  lmBox.addEventListener('pointerup', up); lmBox.addEventListener('pointercancel', up);
+  lmBox.addEventListener('wheel', e => { e.preventDefault(); const p = pos(e); lmZoom(Math.max(-0.5, Math.min(0.5, -e.deltaY / 300)), p.x, p.y); }, { passive: false });
+  lmBox.addEventListener('dblclick', e => { if (e.target.closest('button, a')) return; const p = pos(e); lmZoom(1, p.x, p.y); });
+  if ('ResizeObserver' in window) new ResizeObserver(() => lmDraw()).observe(lmBox);
+})();
+$('lmIn').addEventListener('click', () => lmZoom(1)); $('lmOut').addEventListener('click', () => lmZoom(-1));
+$('lmCentre').addEventListener('click', () => { if (!lm) return; lm.follow = true; lm.c = { ...lm.dot }; lmDraw(); });
+$('lmOpen').addEventListener('click', e => { if (lm) e.currentTarget.href = LOC.mapsUrl(lm.dot.lat, lm.dot.lon, nameOf(friends[lm.fid]), isIOS); });
+$('lmClose').addEventListener('click', () => $('mapSheet').close());
+$('mapSheet').addEventListener('close', () => { if (lm) cancelAnimationFrame(lm.raf); lm = null; for (const i of lmTiles.values()) i.remove(); lmTiles.clear(); keepAwake(); });
 // Home: one card per friend sharing with us
 var locSig = '';
 function renderLocCards() {
   const box = $('locCards');
   if (!box || !locIn) return; // (render can run before this section has)
   const now = Date.now();
-  for (const fid of Object.keys(locIn)) if (locIn[fid].until <= now || !friends[fid]) { noticeDrop('loc-' + locIn[fid].sid); delete locIn[fid]; setPref('locIn', locIn); }
+  for (const fid of Object.keys(locIn)) if (locIn[fid].until <= now || !friends[fid]) { noticeDrop('loc-' + locIn[fid].sid); delete locIn[fid]; setPref('locIn', locIn); locTrack(fid, null); lmMoved(fid, null); }
   const show = Object.entries(locIn).filter(([, s]) => !s.hidden);
-  const sig = JSON.stringify(show.map(([fid, s]) => [fid, nameOf(friends[fid]), s.lat, s.lon, s.acc, s.paused, s.at && LOC.ago(now - s.at), LOC.left(s.until - now)]));
-  if (sig === locSig) return;
+  const sig = JSON.stringify(show.map(([fid, s]) => [fid, nameOf(friends[fid]), typeof s.lat, s.paused, LOC.left(s.until - now)]));
+  const where = s => typeof s.lat === 'number' ? [`Updated ${LOC.ago(now - s.at)}`, LOC.accText(s.acc)].filter(Boolean).join(' \u00b7 ') : 'Waiting for their first position\u2026';
+  if (sig === locSig) { box.querySelectorAll('.lc-where').forEach((p, i) => { const t = where(show[i][1]); if (p.textContent !== t) p.textContent = t; }); return; } // in place: a rebuild under a finger loses the tap
   locSig = sig; box.textContent = '';
   box.hidden = !show.length;
   for (const [fid, s] of show) {
@@ -5660,12 +5819,15 @@ function renderLocCards() {
     head.append(avatarOf(f), t, x);
     c.append(head);
     const has = typeof s.lat === 'number';
-    c.append(el('p', 'lc-where', has ? [`Updated ${LOC.ago(now - s.at)}`, LOC.accText(s.acc)].filter(Boolean).join(' · ') : 'Waiting for their first position…'));
+    c.append(el('p', 'lc-where', where(s)));
     if (s.paused) c.append(el('p', 'lc-note', 'Sharing paused: their Drop isn’t on screen. This is the last place it saw them.'));
     if (has) {
-      const a = el('a', 'btn lc-map'); a.href = LOC.mapsUrl(s.lat, s.lon, nameOf(f), isIOS); a.target = '_blank'; a.rel = 'noopener noreferrer';
-      a.append(icon('pin'), el('span', '', 'Open in Maps'));
-      c.append(a);
+      const go = el('button', 'btn lc-map'); go.type = 'button'; go.append(icon('pin'), el('span', '', 'Live map'));
+      go.addEventListener('click', () => { tap(); openLiveMap(fid); });
+      const a = el('a', 'btn quiet lc-map'); a.href = LOC.mapsUrl(s.lat, s.lon, nameOf(f), isIOS); a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.addEventListener('click', () => { const n = locIn[fid]; if (n) a.href = LOC.mapsUrl(n.lat, n.lon, nameOf(f), isIOS); }); // where they are now
+      a.append(el('span', '', 'Open in Maps'));
+      const row = el('div', 'lc-acts'); row.append(go, a); c.append(row);
     }
     box.append(c);
   }

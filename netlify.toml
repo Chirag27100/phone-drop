@@ -13,8 +13,8 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     # No inline script or style and no eval; the page may only talk to itself and the MQTT relay
-    # (blob:/data: images are previews). A script-injection bug can't send keys anywhere else.
-    Content-Security-Policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src 'self' wss://broker.emqx.io:8084 https://api.ipify.org https://api6.ipify.org; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    # (blob:/data: images are previews; tile.openstreetmap.org: map pictures for a friend's live location). A script-injection bug can't send keys anywhere else.
+    Content-Security-Policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; media-src blob:; connect-src 'self' wss://broker.emqx.io:8084 https://api.ipify.org https://api6.ipify.org; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     Permissions-Policy = "camera=(self), microphone=(self), geolocation=(self), payment=()"
 
 # Drop's own files keep their names between versions: always re-check them

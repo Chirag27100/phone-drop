@@ -24,24 +24,24 @@ t('first fix is sent at once', () => {
   assert.equal(LOC.shouldSend(null, null, now), false);
 });
 
-t('not more often than every 10 s, even when moving', () => {
+t('not more often than every 3 s, even when moving', () => {
   const sent = { ...home, sentAt: now };
-  assert.equal(LOC.shouldSend(sent, moved(500), now + 5e3), false);
-  assert.equal(LOC.shouldSend(sent, moved(500), now + 11e3), true);
+  assert.equal(LOC.shouldSend(sent, moved(500), now + 2e3), false);
+  assert.equal(LOC.shouldSend(sent, moved(500), now + 4e3), true);
 });
 
-t('standing still: only every 45 s', () => {
+t('standing still: only every 20 s', () => {
   const sent = { ...home, sentAt: now };
-  assert.equal(LOC.shouldSend(sent, moved(5), now + 30e3), false);
-  assert.equal(LOC.shouldSend(sent, moved(5), now + 45e3), true);
+  assert.equal(LOC.shouldSend(sent, moved(5), now + 15e3), false);
+  assert.equal(LOC.shouldSend(sent, moved(5), now + 20e3), true);
 });
 
-t('moves count once past max(25 m, accuracy up to 100 m)', () => {
+t('moves count once past max(8 m, accuracy up to 60 m)', () => {
   const sent = { ...home, sentAt: now };
-  assert.equal(LOC.shouldSend(sent, moved(20), now + 15e3), false);
-  assert.equal(LOC.shouldSend(sent, moved(30), now + 15e3), true);
+  assert.equal(LOC.shouldSend(sent, moved(9), now + 5e3), false);
+  assert.equal(LOC.shouldSend(sent, moved(12), now + 5e3), true);
   assert.equal(LOC.shouldSend(sent, moved(60, 80), now + 15e3), false); // inside the fix's error
-  assert.equal(LOC.shouldSend(sent, moved(120, 2000), now + 15e3), true); // capped at 100 m
+  assert.equal(LOC.shouldSend(sent, moved(70, 2000), now + 15e3), true); // capped at 60 m
 });
 
 t('a much sharper fix is sent', () => {
@@ -103,6 +103,20 @@ t('viewer: mailbox notes', () => {
   assert.equal(LOC.fromNote(null, null, now, now), null);
   assert.equal(LOC.fromNote(null, { ...loc, until: now - 1 }, now, now), null); // ran out while they were away
   assert.equal(LOC.fromNote(s, null, now - 1e3, now + 2 * MIN), null); // expired anyway
+});
+
+t('live map: projection, pictures, speed', () => {
+  const p = LOC.project(51.5007, -0.1246, 16), b = LOC.unproject(p.x, p.y, 16);
+  assert.ok(Math.abs(b.lat - 51.5007) < 1e-9 && Math.abs(b.lon + 0.1246) < 1e-9);
+  assert.deepEqual([Math.floor(p.x / 256), Math.floor(p.y / 256)], [32745, 21794]); // same as OpenStreetMap's own formula (asinh of tan)
+  const ts = LOC.tiles(p, 360, 400, 16, 16);
+  assert.ok(ts.length >= 6 && ts.length <= 9 && ts.some(q => q.key === '16/32745/21794'));
+  assert.ok(LOC.tiles(LOC.project(0, 179.99, 5), 600, 400, 5, 5).every(q => q.wx >= 0 && q.wx < 32)); // over the date line
+  const at100 = LOC.project(moved(100).lat, home.lon, 16);
+  assert.ok(Math.abs((LOC.project(home.lat, home.lon, 16).y - at100.y) * LOC.metresPerPx(home.lat, 16) - 100) < 1);
+  const walk = [0, 5, 10, 15].map(s => ({ ...moved(s * 1.4), at: now + s * 1e3 }));
+  assert.ok(Math.abs(LOC.speed(walk, now + 15e3) - 5) < 0.3);
+  assert.equal(LOC.speed(walk, now + 60e3), 0); assert.equal(LOC.speed([], now), 0);
 });
 
 t('maps links', () => {
