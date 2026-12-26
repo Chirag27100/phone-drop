@@ -969,6 +969,21 @@ function setState(x, s, note = '') {
   if (s === 'waiting' && x.dir === 'out' && !x.queued && !x.temp) enqueue(x).catch(() => {}); // they're away: keep it until they're back
   render(); keepAwake(); appBusy();
 }
+// A newer Android app than the one on this phone (web/android.json says which is newest): offered when
+// Drop opens, at most once a day. Update leads to /app on the site, where it can be downloaded.
+const appHere = () => (window.__app ? __app.version : isAndroid && locApp() ? 1 : 0); // 1: the first app, which opened Drop in Chrome
+async function appUpdate() {
+  const here = appHere(); if (!here) return;
+  let v = 0;
+  try { v = Number((await (await fetch('/android.json', { cache: 'no-store' })).json()).version) || 0; } catch (e) { return; }
+  if (v <= here || Date.now() - pref('appAsked', 0) < 24 * 3600e3 || document.querySelector('dialog[open]')) return;
+  const d = $('appSheet'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+}
+for (const id of ['appLater', 'appClose', 'appUpdate']) $(id).addEventListener('click', () => {
+  setPref('appAsked', Date.now()); $('appSheet').close();
+  if (id === 'appUpdate') location.href = '/app';
+});
+$('appSheet').addEventListener('cancel', () => setPref('appAsked', Date.now())); // the back button
 // The Android app names friends in notifications while Drop itself is closed
 function appNames() { if (window.__app) __app.names(Object.fromEntries(Object.values(friends).filter(f => !f.temp).map(f => [f.id, String(f.nick || f.name || '')]))); }
 // Inside the Android app (mobile/android): it keeps files moving when Drop is left, while there are any
@@ -5548,6 +5563,7 @@ async function start() {
   inboxBoot().then(restoreQueue).then(inboxResume).catch(() => {}); // uploads to Drop's server carry on (send and forget)
   takeShared().catch(() => {});
   appNames();
+  setTimeout(appUpdate, 2500);
   dispatchEvent(new Event('drop-up')); // the Android app can hand over links and shared files now
 }
 // A Drop code or link opened from outside (the phone's camera, a chat): add the friend or get the files.

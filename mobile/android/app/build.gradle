@@ -1,6 +1,9 @@
 plugins { id 'com.android.application' version '8.13.0' }
 
 // The site this app belongs to. Tests point it at a local stand-in: -Psite=http://localhost:8772
+// The app's own version. A new Drop.apk that people should install: raise it here, and in web/android.json
+// once that Drop.apk is out (releases/latest). Changes to web/ alone reach the app by themselves.
+def appVersion = 2
 def site = project.findProperty('site') ?: 'https://drop.houseofchirag.com'
 
 android {
@@ -11,7 +14,8 @@ android {
     minSdk 29
     targetSdk 36
     versionCode((project.findProperty('buildNo') ?: '1') as int)
-    versionName '2.0'
+    versionName "${appVersion}.0"
+    buildConfigField 'int', 'APP', "${appVersion}"
     buildConfigField 'String', 'SITE', "\"${site}\""
     buildConfigField 'String', 'RELAY', '"wss://broker.emqx.io:8084/mqtt"'
     manifestPlaceholders = [siteHost: new URI(site).host, siteScheme: new URI(site).scheme, cleartext: site.startsWith('http:') ? 'true' : 'false']

@@ -1,6 +1,6 @@
 // Runs before Drop's own code, only inside the Android app: gives the page what Chrome would have
 // (saving, sharing, notifications, keeping the screen on), done by the app. Drop itself is unchanged.
-// INIT = { notif } and window.DropNative come from Host.java; DropNative only exists on Drop's own address.
+// INIT = { app, notif, bin } and window.DropNative come from Host.java; DropNative only exists on Drop's own address.
 (() => {
   'use strict';
   const N = window.DropNative;
@@ -94,6 +94,7 @@
   function tell() { const n = active + saves.size, t = active ? text : saves.size ? 'Saving files' : ''; const k = n + t; if (k !== told) { told = k; call('busy', { n, text: t }).catch(() => {}); } }
   let namesSent = '';
   window.__app = {
+    version: INIT.app,
     busy(n, t) { active = n; text = t; tell(); },
     names(o) { const s = JSON.stringify(o); if (s !== namesSent) { namesSent = s; call('names', { names: o }).catch(() => {}); } },
     back() { // the phone's back button: close what's on top

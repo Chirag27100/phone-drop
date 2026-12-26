@@ -56,8 +56,9 @@ jobs:
         if: always()
         with: { name: android-screens, path: 'shot-*.png' }
   # Everything else the full app does, with a second Drop in this computer's Chrome as the friend
-  android-app:
+  android-app: # two phones at the same time, each with its own half of the tests
     needs: android-build
+    strategy: { fail-fast: false, matrix: { half: [files, system] } }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -81,10 +82,10 @@ jobs:
           script: |
             adb reverse tcp:8772 tcp:8772
             adb install -g drop-test.apk
-            node mobile/test/app.mjs
+            node mobile/test/app.mjs ${{ matrix.half }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: app-screens, path: 'shot-*.png' }
+        with: { name: 'app-${{ matrix.half }}-screens', path: 'shot-*.png' }
   # The app people install: only from main, signed with the key in the repository's secrets
   release:
     if: github.ref == 'refs/heads/main'

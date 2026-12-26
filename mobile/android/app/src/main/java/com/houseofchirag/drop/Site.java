@@ -45,10 +45,13 @@ final class Site {
 
   void works() { prefs.edit().putInt("tries", 0).apply(); }
 
+  /** About the newest Android app: always asked from the site itself */
+  static boolean online(String path) { return "/android.json".equals(path) || "/app".equals(path) || "/app.html".equals(path); }
+
   /** One of Drop's own files, or null: then the network is asked (/api/..., the map) */
   WebResourceResponse get(String path) {
     if (path.equals("/")) path = "/index.html";
-    if (path.contains("..") || path.startsWith("/api/")) return null;
+    if (path.contains("..") || path.startsWith("/api/") || online(path)) return null;
     try {
       InputStream in = dir != null ? new FileInputStream(new File(dir, path)) : c.getAssets().open("web" + path);
       Map<String, String> h = new HashMap<>();

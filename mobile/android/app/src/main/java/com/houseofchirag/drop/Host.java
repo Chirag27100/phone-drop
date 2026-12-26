@@ -82,7 +82,7 @@ final class Host {
     WebViewCompat.addWebMessageListener(web, "DropNative", origin, (v, m, from, main, reply) -> { if (main) { page = reply; take(m); } });
     try {
       String js = new String(Site.all(c.getAssets().open("app.js")), StandardCharsets.UTF_8);
-      JSONObject init = new JSONObject().put("notif", Push.state(c, null)).put("bin", WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER));
+      JSONObject init = new JSONObject().put("app", BuildConfig.APP).put("notif", Push.state(c, null)).put("bin", WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER));
       WebViewCompat.addDocumentStartJavaScript(web, "const INIT = " + init + ";\n" + js, origin);
     } catch (IOException | JSONException e) { throw new IllegalStateException(e); }
     web.loadUrl(BuildConfig.SITE + "/#app=android." + Share.secret(c)); // (the location service: see LinkActivity)
@@ -176,7 +176,7 @@ final class Host {
     }
     @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
       Uri u = r.getUrl(); if (!r.isForMainFrame()) return !ours(u);
-      if (ours(u)) return false;
+      if (ours(u) && !Site.online(u.getPath())) return false; // (the page to get a new app opens in the browser, which can download it)
       if ("intent".equals(u.getScheme())) { // "share my location with Drop closed"
         try { Uri d = Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME).getData(); if (screen != null && d != null && "houseofchirag-drop".equals(d.getScheme())) screen.startActivity(new Intent(Intent.ACTION_VIEW, d, screen, LinkActivity.class)); } catch (URISyntaxException e) { /* no */ }
         return true;

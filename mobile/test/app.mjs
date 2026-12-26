@@ -1,5 +1,5 @@
 // The full Android app on an emulated phone, with a second, real Drop in this computer's Chrome as the friend.
-//   node mobile/test/app.mjs      (the emulator is running and the test build installed)
+//   node mobile/test/app.mjs [files | system]      (one half, or everything; the emulator is running and the test build installed)
 // The site is a stand-in on this computer (with the real notification function); the relay is the real one.
 import fs from 'node:fs'; import http from 'node:http'; import os from 'node:os'; import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process'; import { createHash } from 'node:crypto'; import webpush from 'web-push';
@@ -14,15 +14,16 @@ const vapid = webpush.generateVAPIDKeys(); Object.assign(process.env, { VAPID_PU
 const pingFn = (await import('../../netlify/functions/ping.mjs')).default;
 const csp = /Content-Security-Policy = "(.*)"/.exec(fs.readFileSync('netlify.toml', 'utf8'))[1];
 const types = { js: 'application/javascript', css: 'text/css', html: 'text/html', png: 'image/png', webmanifest: 'application/manifest+json' };
-let mode = 'same'; const asked = [], pings = []; // asked: what the app fetched from the site
+let mode = 'same', newest = 0, appPage = ''; const asked = [], pings = []; // asked: what the app fetched from the site
 http.createServer((q, r) => {
   const p = new URL(q.url, 'http://x').pathname, ua = q.headers['user-agent'] || ''; let s = '';
   if (/DropApp|okhttp/.test(ua)) asked.push(p);
   q.on('data', d => s += d); q.on('end', async () => {
     if (p === '/api/ping') { const res = await pingFn(new Request('http://x' + q.url, { method: q.method, headers: { 'content-type': 'application/json' }, body: q.method === 'POST' ? s : undefined })); const t = await res.text(); if (q.method === 'POST') pings.push(t); r.statusCode = res.status; r.setHeader('content-type', 'application/json'); r.end(t); return; }
+    if (p === '/android.json') { r.setHeader('content-type', 'application/json'); r.end(`{"version":${newest}}`); return; }
     if (p.startsWith('/api/')) { r.setHeader('content-type', 'application/json'); r.end('{"items":[]}'); return; }
     try {
-      const f = 'web' + (p === '/' ? '/index.html' : p); let d = fs.readFileSync(f); r.setHeader('content-type', types[f.split('.').pop()] || 'application/octet-stream');
+      const f = 'web' + (p === '/' ? '/index.html' : p === '/app' ? '/app.html' : p); if (p === '/app') appPage = ua; let d = fs.readFileSync(f); r.setHeader('content-type', types[f.split('.').pop()] || 'application/octet-stream');
       if (p === '/') r.setHeader('content-security-policy', csp);
       if (mode !== 'same' && p === '/sw.js') d = String(d).replace(/phone-drop-v\d+/, 'phone-drop-v' + (mode === 'newer' ? 9001 : 9002));
       if (mode === 'newer' && p === '/drop.js') d = d + '\nwindow.__newer = 1;';
@@ -51,7 +52,8 @@ const services = () => sh(`dumpsys activity services ${APP}`), notes = () => sh(
 const taskOf = () => (/#(\d+)/.exec((sh('dumpsys activity recents').split('\n').find(l => l.includes(APP) && /Task\{/.test(l)) || '')) || [])[1];
 
 let chrome; const failed = [];
-const part = async (name, f) => { try { await f(); } catch (e) { failed.push(name); console.log(`FAILED ${name}: ${e.message}`); try { shot('failed-' + failed.length); } catch (x) {} console.log(adb('logcat', '-d', '-b', 'crash').slice(-3000)); console.log(adb('logcat', '-d', '-t', '1500').split('\n').filter(l => /houseofchirag|chromium|UnifiedPush|GCM|ForegroundService/i.test(l)).slice(-25).join('\n')); } };
+const HALF = { files: ['receive', 'background', 'share in', 'share out, camera, back'], system: ['notifications', 'a new app', 'updates'] }[process.argv[2]];
+const part = async (name, f) => { if (HALF && !HALF.includes(name)) return; try { await f(); } catch (e) { failed.push(name); console.log(`FAILED ${name}: ${e.message}`); try { shot('failed-' + failed.length); } catch (x) {} console.log(adb('logcat', '-d', '-b', 'crash').slice(-3000)); console.log(adb('logcat', '-d', '-t', '1500').split('\n').filter(l => /houseofchirag|chromium|UnifiedPush|GCM|ForegroundService/i.test(l)).slice(-25).join('\n')); } };
 try {
   sh('settings put global hide_error_dialogs 1');
   for (let i = 0, calm = 0; i < 40 && calm < 3; i++) { calm = parseFloat(sh('cat /proc/loadavg')) < 4 ? calm + 1 : 0; await W(3000); }
@@ -111,6 +113,13 @@ try {
     await pc.run(`__drop.send('${me.id}', [new File(['x'], 'later.txt')]); return 1`);
     await until('the notification', () => /Asha wants to send you 1 file/.test(notes()), 60000).catch(e => { throw new Error(e.message + '; pings: ' + pings.join(' ')); });
     sh('cmd statusbar expand-notifications'); await W(1500); shot('notification'); sh('cmd statusbar collapse'); ok('with Drop closed, a friend sending something shows a notification with their name');
+  });
+
+  await part('a new app', async () => {
+    await kill(); await start(); await W(6000); assert.equal(await phone.run(`return $('appSheet').open`), false, 'nothing to say when the app is the newest');
+    newest = 99; await kill(); await start(); await until('the update message', () => phone.run(`return $('appSheet').open`), 20000); shot('update'); await press(phone, 'Update', '#appSheet');
+    await until('the website to open in the browser', () => appPage && !/DropApp/.test(appPage), 40000); await W(4000); shot('update-page'); ok('a newer app is announced when Drop opens, and Update opens the website in the browser');
+    await kill(); await start(); await W(6000); assert.equal(await phone.run(`return $('appSheet').open`), false); newest = 0; ok('and it does not ask again the same day');
   });
 
   await part('updates', async () => {

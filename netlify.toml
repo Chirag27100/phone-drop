@@ -29,6 +29,11 @@
     Cache-Control = "no-cache"
 
 [[headers]]
+  for = "/app"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
   for = "/"
   [headers.values]
     Cache-Control = "no-cache"
