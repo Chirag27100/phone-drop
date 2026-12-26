@@ -2,6 +2,8 @@
 // friend gets it even if their Drop was closed at the time. Stored with Netlify Blobs.
 //
 //   POST /api/mailbox  { to, from, env }  keep (replace) the note from `from` to `to`
+//        { …, slot: 'loc' }           a separate note, for the Drop app's location service (so it
+//                                     never overwrites the one above)
 //   GET  /api/mailbox?to=<id>             the notes waiting for `to`
 //
 // Each note is encrypted with the key only those two phones share (AES-GCM, from their ECDH
@@ -28,12 +30,12 @@ export default async req => {
   if (req.method === 'POST') {
     let body;
     try { body = await req.json(); } catch { return json({ ok: false }, 400); }
-    const { to, from, env } = body || {};
-    const ok = ID.test(to || '') && ID.test(from || '') && env && env.v === 1 && env.f === from
+    const { to, from, env, slot } = body || {};
+    const ok = ID.test(to || '') && ID.test(from || '') && (slot === undefined || slot === 'loc') && env && env.v === 1 && env.f === from
       && typeof env.n === 'string' && B64.test(env.n) && env.n.length < 40
       && typeof env.c === 'string' && B64.test(env.c) && env.c.length < 3000;
     if (!ok) return json({ ok: false }, 400);
-    await store.setJSON(`${to}/${from}`, { v: 1, f: from, n: env.n, c: env.c });
+    await store.setJSON(`${to}/${from}${slot ? '.loc' : ''}`, { v: 1, f: from, n: env.n, c: env.c, ...(slot ? { s: 'loc' } : {}) });
     return json({ ok: true });
   }
   return json({ ok: false }, 405);

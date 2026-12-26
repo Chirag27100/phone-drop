@@ -422,7 +422,7 @@ async function pairKeys(fid, pubB64) {
   if (cached && cached.pub === pubB64) return cached;
   const pub = await crypto.subtle.importKey('raw', unb64u(pubB64), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, me.priv, 256);
-  const hk = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const hk = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey', 'deriveBits']);
   const salt = enc.encode([me.id, fid].sort().join('|'));
   const sig = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode('pr-drop/signal/v1') },
     hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
@@ -454,6 +454,23 @@ function connectRelay() {
   client.on('message', (topic, payload) => (topic.startsWith('pr-drop/near/') ? onNear(payload) : onRelay(payload)).catch(() => {}));
 }
 
+// A key that can only say "I am here" from one phone to another: all the Drop app's location
+// service is given (see "WITH DROP CLOSED"). It can't read or send anything else.
+// LOCKEY-START
+async function locKeyBits(k, from, to) {
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: k.salt, info: new TextEncoder().encode(`pr-drop/loc/v1|${from}>${to}`) }, k.hk, 256));
+}
+// What such a message may be, whatever else is in it: a position, a stop, or a mailbox note of either
+function locOnly(m) {
+  if (!m || typeof m !== 'object' || typeof m.mid !== 'string' || typeof m.ts !== 'number') return null;
+  const base = { ts: m.ts, mid: m.mid };
+  if (m.t === 'loc') return { ...base, t: 'loc', sid: m.sid, until: m.until, lat: m.lat, lon: m.lon, acc: m.acc, at: m.at, paused: m.paused === true };
+  if (m.t === 'locStop') return { ...base, t: 'locStop', sid: m.sid };
+  if (m.t === 'locnote' && (m.loc === null || typeof m.loc === 'object')) return { ...base, t: 'locnote', loc: m.loc };
+  return null;
+}
+// LOCKEY-END
+
 // Encrypt a message for one friend and publish it to their inbox
 async function signal(f, msg, withPub = false) {
   if (!relayUp) return false;
@@ -461,13 +478,14 @@ async function signal(f, msg, withPub = false) {
   return true;
 }
 // Encrypt a message so only friend f can read it (and knows it came from us)
-async function seal(f, msg, withPub = false) {
+async function seal(f, msg, withPub = false, loc = false) {
   const k = await pairKeys(f.id, f.pub);
+  const key = loc ? await crypto.subtle.importKey('raw', await locKeyBits(k, me.id, f.id), 'AES-GCM', false, ['encrypt']) : k.sig;
   const iv = crypto.getRandomValues(new Uint8Array(12));
   if (['here', 'hereAck', 'welcome'].includes(msg.t)) msg = { ...msg, push: myPush }; // so they can ping us later
   const body = enc.encode(JSON.stringify({ ...msg, ts: Date.now(), mid: rand(9) }));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`${me.id}>${f.id}`) }, k.sig, body);
-  const env = { v: 1, f: me.id, n: b64u(iv), c: b64u(ct) };
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(`${me.id}>${f.id}`) }, key, body);
+  const env = { v: 1, f: me.id, n: b64u(iv), c: b64u(ct), ...(loc ? { s: 'loc' } : {}) };
   if (withPub) env.k = me.pub;
   return env;
 }
@@ -517,10 +535,14 @@ async function onRelay(payload) {
   let msg;
   try {
     const k = await pairKeys(env.f, pub);
-    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.n), additionalData: enc.encode(`${env.f}>${me.id}`) }, k.sig, unb64u(env.c));
+    const loc = env.s === 'loc'; // from the location service in their Drop app
+    if (loc && !f) return;
+    const key = loc ? await crypto.subtle.importKey('raw', await locKeyBits(k, env.f, me.id), 'AES-GCM', false, ['decrypt']) : k.sig;
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.n), additionalData: enc.encode(`${env.f}>${me.id}`) }, key, unb64u(env.c));
     msg = JSON.parse(dec.decode(pt));
+    if (loc && !(msg = locOnly(msg))) return;
   } catch (e) { return; } // not for us, or tampered with
-  const stored = msg.t === 'pushaddr' || msg.t === 'rekey'; // left in the mailbox earlier: may be days old, that's fine
+  const stored = msg.t === 'pushaddr' || msg.t === 'rekey' || msg.t === 'locnote'; // left in the mailbox earlier: may be days old, that's fine
   if ((!stored && Math.abs(Date.now() - msg.ts) > MAX_AGE) || seenMids.has(msg.mid)) return;
   seenMids.set(msg.mid, Date.now());
   if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
@@ -762,7 +784,7 @@ const xfers = new Map(); // xid -> transfer
 let wakeLock = null;
 async function keepAwake() {
   const busy = [...xfers.values()].some(x => ['connecting', 'sending', 'receiving'].includes(x.state))
-    || !!(locShares && locShares.size) || !!lm; // sharing our location, or watching someone's on the map
+    || !!(locShares && locHere()) || !!lm; // sharing our location, or watching someone's on the map
   try {
     if (busy && !wakeLock && 'wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
     else if (!busy && wakeLock) { await wakeLock.release(); wakeLock = null; }
@@ -5292,6 +5314,7 @@ function parseShare(text) {
 }
 function openLink(text) {
   if (!me) return;
+  if (locAppHash(text)) return; // opened by the Drop app on this phone
   const inv = parseInvite(text), get = !inv && parseGet(text), shared = !inv && !get && parseShare(text);
   if (!inv && !get && !shared) return;
   if (location.hash) history.replaceState(null, '', location.pathname);
@@ -5444,7 +5467,8 @@ document.querySelectorAll('[data-ic=pin]').forEach(i => { i.innerHTML = svgOf('p
 // -- sharing (this phone): fid -> { sid, until, sent, noteAt }
 var locShares = new Map();
 var locFix = null, locWatch = null, locTimer = null;
-const locKeep = () => setPref('locOut', [...locShares].map(([fid, s]) => ({ fid, sid: s.sid, until: s.until })));
+const locKeep = () => setPref('locOut', [...locShares].map(([fid, s]) => ({ fid, sid: s.sid, until: s.until, ...(s.app ? { app: true } : {}) })));
+const locHere = () => [...locShares.values()].some(s => !s.app); // shares this page sends itself (not the Drop app)
 const locSharingWith = fid => locShares.has(fid);
 
 // What our mailbox note says about location (noteFor): the latest position while sharing, else null
@@ -5453,6 +5477,7 @@ function locNoteFor(fid) {
   if (!s || s.until <= Date.now()) return null;
   const f = friends[fid], w = pref('locWipe', []);
   if (f && !w.some(o => o.id === fid)) setPref('locWipe', [...w, { id: fid, pub: f.pub }]); // to clear when we stop
+  if (s.app) return undefined; // the Drop app leaves its own note
   return LOC.payload(s, locFix, document.hidden);
 }
 // Rewrite our mailbox note for one friend now (latest position, or null once we stopped). One at a
@@ -5464,8 +5489,13 @@ function locPostNote(f, keepalive = false) {
       const note = noteFor(f.id);
       const env = await seal(f, { t: 'pushaddr', push: myPush, ...note });
       const r = await fetch('/api/mailbox', { method: 'POST', keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: f.id, from: me.id, env }) });
+      if (r.ok && note.loc === null && locApp()) { // and the Drop app's own note, in case it couldn't
+        const wipe = await seal(f, { t: 'locnote', loc: null }, false, true);
+        const r2 = await fetch('/api/mailbox', { method: 'POST', keepalive, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ to: f.id, from: me.id, slot: 'loc', env: wipe }) });
+        if (!r2.ok) return;
+      }
       leftFor = ''; // the note changed: leavePushAddress rewrites it next time anyway
-      if (r.ok && !note.loc) setPref('locWipe', pref('locWipe', []).filter(o => o.id !== f.id)); // cleared
+      if (r.ok && note.loc === null) setPref('locWipe', pref('locWipe', []).filter(o => o.id !== f.id)); // cleared
     } catch (e) {} // locWipeNotes tries again
   });
   locPosting.set(f.id, run);
@@ -5481,7 +5511,7 @@ setInterval(locWipeNotes, 60000);
 window.addEventListener('online', locWipeNotes);
 async function locSend(fid, paused = false) {
   const s = locShares.get(fid), f = friends[fid];
-  if (!s || !f) return;
+  if (!s || !f || s.app) return;
   const now = Date.now();
   const sent = await signal(f, { t: 'loc', ...LOC.payload(s, locFix, paused) });
   if (sent && locFix) s.sent = { ...locFix, sentAt: now };
@@ -5494,20 +5524,20 @@ function locOnFix(p) {
   if (!p || !p.coords) return;
   locFix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Math.min(p.timestamp || Date.now(), Date.now()) };
   const now = Date.now();
-  for (const [fid, s] of locShares) if (LOC.shouldSend(s.sent, locFix, now)) locSend(fid);
+  for (const [fid, s] of locShares) if (!s.app && LOC.shouldSend(s.sent, locFix, now)) locSend(fid);
   locBanner();
 }
 function locOnError(e) {
   if (e && e.code === 1) { // permission taken away
     toast('Location is turned off for Drop, so sharing stopped. Allow it in your browser settings to share again.');
-    for (const fid of [...locShares.keys()]) locEnd(fid, true);
+    for (const [fid, s] of [...locShares]) if (!s.app) locEnd(fid, true);
   }
 }
 const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 };
 function locWatchOn() {
-  if (locWatch !== null || !locShares.size || document.hidden || !navigator.geolocation) return;
+  if (locShares.size && !locTimer) locTimer = setInterval(locTick, 8000);
+  if (locWatch !== null || !locHere() || document.hidden || !navigator.geolocation) return;
   locWatch = navigator.geolocation.watchPosition(locOnFix, locOnError, GEO_OPTS);
-  if (!locTimer) locTimer = setInterval(locTick, 8000);
   keepAwake(); // a phone that locks itself stops sharing
 }
 function locWatchOff() {
@@ -5521,15 +5551,16 @@ function locTick() {
     if (!f || !f.confirmed || f.temp) { locEnd(fid, true, true); continue; }
     if (s.until <= now) { locEnd(fid, true); toast(`Stopped sharing your location with ${nameOf(f)}: time’s up.`); }
   }
-  if (!locShares.size) return;
+  if (!locHere()) { if (locShares.size) locBanner(); return; }
   if (!document.hidden) {
     if (!locFix || now - locFix.at > 15e3) navigator.geolocation.getCurrentPosition(locOnFix, () => {}, GEO_OPTS);
-    for (const [fid, s] of locShares) if (LOC.shouldSend(s.sent, locFix, now) || (!s.sent && !locFix && now - (s.startAt || 0) > 30e3)) locSend(fid);
+    for (const [fid, s] of locShares) if (!s.app) if (LOC.shouldSend(s.sent, locFix, now) || (!s.sent && !locFix && now - (s.startAt || 0) > 30e3)) locSend(fid);
   }
   locBanner();
 }
 // Start sharing with a friend (only from a tap: the browser asks for location permission now)
 function locStart(f, dur) {
+  if (f && f.confirmed && !f.temp && locApp()) { locAppStart(f, dur); return; }
   if (!navigator.geolocation) { toast('This browser can’t share your location.'); return; }
   if (!f || !f.confirmed || f.temp) return;
   toast('Getting your location…');
@@ -5552,6 +5583,7 @@ function locEnd(fid, quiet = false, gone = false) {
   const s = locShares.get(fid);
   if (!s) return;
   locShares.delete(fid); locKeep();
+  if (s.app && s.until > Date.now()) locAppStop(s.sid);
   const f = friends[fid];
   if (f && !gone) { // tell them (again until the relay takes it: it may still be connecting)
     const stop = (n = 0) => signal(f, { t: 'locStop', sid: s.sid }).then(ok => { if (!ok && n < 40) setTimeout(() => stop(n + 1), 3000); }, () => {});
@@ -5559,6 +5591,7 @@ function locEnd(fid, quiet = false, gone = false) {
   }
   locWipeNotes();
   if (!locShares.size) { locWatchOff(); clearInterval(locTimer); locTimer = null; locFix = null; keepAwake(); }
+  if (locShares.size && !locHere()) { locWatchOff(); locFix = null; keepAwake(); }
   if (!quiet && f) toast(`Stopped sharing your location with ${nameOf(f)}.`);
   locBanner(); renderLocFriend();
 }
@@ -5574,8 +5607,8 @@ function locBanner() {
   const who = names.length > 2 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(' and ');
   const soonest = Math.min(...[...locShares.values()].map(s => s.until));
   $('locBannerWho').textContent = `${who} can see your location`;
-  $('locBannerSub').textContent = `${LOC.left(soonest - Date.now())} · only while Drop is open on screen`
-    + (!locFix ? ' · finding you…' : '');
+  $('locBannerSub').textContent = `${LOC.left(soonest - Date.now())} · ${locHere() ? 'only while Drop is open on screen' : 'keeps going with Drop closed'}`
+    + (locHere() && !locFix ? ' · finding you…' : '');
 }
 $('locBannerStop').addEventListener('click', () => {
   const n = locShares.size;
@@ -5584,7 +5617,7 @@ $('locBannerStop').addEventListener('click', () => {
 });
 // Going away: browsers stop location for hidden pages, so say "paused" with the last position
 document.addEventListener('visibilitychange', () => {
-  if (!locShares.size) return;
+  if (!locHere()) return;
   if (document.hidden) { locWatchOff(); for (const fid of locShares.keys()) locSend(fid, true); return; }
   locTick(); locWatchOn();
   for (const s of locShares.values()) s.sent = null; // back on screen: the next fix goes out at once, unpaused
@@ -5596,7 +5629,7 @@ function locResume() {
   for (const o of pref('locOut', [])) {
     const f = friends[o.fid];
     if (!f || !o || typeof o.sid !== 'string') continue;
-    if (o.until > now && f.confirmed && !f.temp) locShares.set(o.fid, { sid: o.sid, until: Math.min(o.until, now + LOC.MAX_DUR), sent: null, noteAt: 0, startAt: now });
+    if (o.until > now && f.confirmed && !f.temp) locShares.set(o.fid, { sid: o.sid, until: Math.min(o.until, now + LOC.MAX_DUR), sent: null, noteAt: 0, startAt: now, ...(o.app ? { app: true } : {}) });
   }
   locKeep(); locWipeNotes();
   if (!locShares.size) return;
@@ -5619,13 +5652,57 @@ $('friendLoc').addEventListener('click', () => {
   if (!f) return;
   if (locShares.has(f.id)) locEnd(f.id); else openLocSheet(f);
 });
+// ---- WITH DROP CLOSED: a web page can't use location once it's closed, so the Drop app (mobile/) has
+// a small location service that can. The app opens this page with /#app=android.<secret>; from then on
+// this page hands shares over with a link only that app opens. The secret proves the link came from
+// here: without it the app asks first, so another website can't quietly start a share. The app gets,
+// per share, one location-only key (locKeyBits), never our identity.
+const APP_ID = 'com.houseofchirag.drop';
+function locApp() { const a = pref('locApp', null); return isAndroid && a && typeof a.s === 'string' ? a : null; }
+function locAppHash(text) {
+  const m = /^#app=android\.([A-Za-z0-9_-]{20,64})(?:&off=([A-Za-z0-9_,-]{0,400}))?$/.exec(String(text || ''));
+  if (text === '#appgone') { history.replaceState(null, '', location.pathname); if (locApp()) locAppGone(); return true; }
+  if (!m) return false;
+  history.replaceState(null, '', location.pathname);
+  if (!isAndroid) return true;
+  setPref('locApp', { s: m[1] });
+  const off = (m[2] || '').split(',').filter(Boolean); // stopped there (its notification, or not allowed)
+  for (const [fid, s] of [...locShares]) if (s.app && off.includes(s.sid)) { s.until = 0; locEnd(fid); }
+  return true;
+}
+function locAppOpen(o) {
+  const d = b64u(enc.encode(JSON.stringify({ v: 1, s: (locApp() || {}).s, me: me.id, ...o })));
+  location.href = `intent://loc?d=${d}#Intent;scheme=houseofchirag-drop;package=${APP_ID};S.browser_fallback_url=${encodeURIComponent(location.origin + '/#appgone')};end`;
+}
+async function locAppStart(f, dur) {
+  const now = Date.now(), old = locShares.get(f.id), sid = old && old.app ? old.sid : rand(12), until = now + Math.min(dur, LOC.MAX_DUR);
+  const key = b64u(await locKeyBits(await pairKeys(f.id, f.pub), me.id, f.id));
+  if (old && !old.app) locEnd(f.id, true);
+  locShares.set(f.id, { sid, until, sent: null, noteAt: 0, startAt: now, app: true });
+  locNoteFor(f.id); // remember to clear their note afterwards
+  locKeep(); locWatchOn(); locBanner(); renderLocFriend();
+  locAppOpen({ a: 'start', shares: [{ sid, until, key, to: f.id, name: nameOf(f) }] });
+}
+let locAppOff = null; // several at once go in one link
+function locAppStop(sid) {
+  if (!locApp()) return;
+  if (locAppOff) { locAppOff.push(sid); return; }
+  locAppOff = [sid];
+  queueMicrotask(() => { const sids = locAppOff; locAppOff = null; locAppOpen({ a: 'stop', sids }); });
+}
+function locAppGone() { // the app was uninstalled: back to sharing from this page
+  setPref('locApp', null);
+  for (const [fid, s] of [...locShares]) if (s.app) locEnd(fid, true);
+  toast('The Drop app isn\u2019t on this phone any more. Share again to do it from here, with Drop open.');
+}
+
 var locFor = null;
 function openLocSheet(f) {
   if (!f || !f.confirmed || f.temp) return;
   if (locShares.has(f.id)) { if (confirm(`Stop sharing your location with ${nameOf(f)}?`)) locEnd(f.id); return; }
   locFor = f.id;
   $('locWho').textContent = `${nameOf(f)} will see where you are on a map, until the time runs out or you tap Stop. Nobody else can: it's encrypted for them alone.`;
-  $('locLimit').textContent = isIOS
+  $('locLimit').textContent = locApp() ? 'This keeps going when Drop is closed or your phone is locked: the Drop app shares it for you, with a notification you can stop it from.' : isIOS
     ? 'Keep Drop open: it keeps the screen on for you, which uses more battery. iPhone stops a web page from using location when you switch apps or lock the phone: sharing pauses, and they see your last known location until you come back.'
     : 'Keep Drop open: it keeps the screen on for you, which uses more battery. A web page can only use location while it’s showing: if you switch apps or lock the phone, sharing pauses and they see your last known location until you come back.';
   const sh = $('locSheet'); if (sh.showModal) sh.showModal(); else sh.setAttribute('open', '');

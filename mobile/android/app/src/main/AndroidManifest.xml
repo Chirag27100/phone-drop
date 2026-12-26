@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <!-- No ACCESS_BACKGROUND_LOCATION: sharing only ever starts from a tap, with its notification showing -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
+  <queries>
+    <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
+    <intent><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="https" /></intent>
+  </queries>
+
+  <application android:label="Drop" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
+    android:usesCleartextTraffic="${cleartext}" android:theme="@style/Plain">
+    <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
+
+    <activity android:name=".MainActivity" android:exported="true" android:theme="@style/Plain">
+      <meta-data android:name="android.support.customtabs.trusted.STATUS_BAR_COLOR" android:resource="@color/bg" />
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+
+    <!-- "Share with Asha for an hour", handed over by the page -->
+    <activity android:name=".LinkActivity" android:exported="true" android:theme="@style/Clear"
+      android:taskAffinity="" android:excludeFromRecents="true" android:launchMode="singleTask">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="houseofchirag-drop" android:host="loc" />
+      </intent-filter>
+    </activity>
+
+    <!-- "Stop" on the notification -->
+    <activity android:name=".StopActivity" android:exported="false" android:theme="@style/Clear"
+      android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true" />
+
+    <service android:name=".ShareService" android:exported="false" android:foregroundServiceType="location" android:stopWithTask="false" />
+  </application>
+</manifest>

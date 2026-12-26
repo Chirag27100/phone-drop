@@ -1,0 +1,28 @@
+# XcodeGen turns this into Drop.xcodeproj (the build does it; the project file isn't kept)
+name: Drop
+options: { bundleIdPrefix: com.houseofchirag }
+targets:
+  Drop:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [Drop]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.houseofchirag.drop
+      MARKETING_VERSION: "1.0"
+      CURRENT_PROJECT_VERSION: "1"
+      TARGETED_DEVICE_FAMILY: "1,2"
+      SWIFT_VERSION: "5.0"
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Drop/Info.plist
+      properties:
+        CFBundleDisplayName: Drop
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [location]
+        NSLocationWhenInUseUsageDescription: Shows a friend you choose where you are, until the time runs out or you tap Stop.
+        ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        CFBundleURLTypes: [{ CFBundleURLName: com.houseofchirag.drop, CFBundleURLSchemes: [houseofchirag-drop] }]

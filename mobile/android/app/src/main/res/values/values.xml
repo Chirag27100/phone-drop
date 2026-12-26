@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="bg">#0E0F12</color>
+  <string name="asset_statements" translatable="false">[{ \"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": { \"namespace\": \"web\", \"site\": \"https://drop.houseofchirag.com\" } }]</string>
+  <style name="Plain" parent="@android:style/Theme.DeviceDefault.NoActionBar"><item name="android:windowBackground">@color/bg</item></style>
+  <style name="Clear" parent="@android:style/Theme.DeviceDefault.Dialog.NoActionBar">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:backgroundDimEnabled">false</item>
+  </style>
+</resources>

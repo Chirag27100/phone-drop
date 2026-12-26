@@ -1,2 +1,11 @@
 node_modules/
 .netlify/
+mobile/android/.gradle/
+mobile/android/**/build/
+mobile/ios/*.xcodeproj/
+mobile/ios/Drop/Info.plist
+mobile/ios/out/
+mobile/ios/rel/
+shot-*.png
+*.apk
+*.keystore

@@ -1,0 +1,34 @@
+plugins { id 'com.android.application' version '8.13.0' }
+
+// The site this app belongs to. Tests point it at a local stand-in: -Psite=http://10.0.2.2:8772
+def site = project.findProperty('site') ?: 'https://drop.houseofchirag.com'
+
+android {
+  namespace 'com.houseofchirag.drop'
+  compileSdk 36
+  defaultConfig {
+    applicationId 'com.houseofchirag.drop'
+    minSdk 26
+    targetSdk 36
+    versionCode((project.findProperty('build') ?: '1') as int)
+    versionName '1.0'
+    buildConfigField 'String', 'SITE', "\"${site}\""
+    buildConfigField 'String', 'RELAY', '"wss://broker.emqx.io:8084/mqtt"'
+    manifestPlaceholders = [siteHost: new URI(site).host, cleartext: site.startsWith('http:') ? 'true' : 'false']
+  }
+  buildFeatures { buildConfig true }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  // The release key never lives in the repository: the build gets it from the environment
+  signingConfigs { release {
+    if (System.getenv('DROP_KEYSTORE')) {
+      storeFile file(System.getenv('DROP_KEYSTORE')); storePassword System.getenv('DROP_KEY_PASS')
+      keyAlias 'drop'; keyPassword System.getenv('DROP_KEY_PASS')
+    }
+  } }
+  buildTypes { release { minifyEnabled false; if (System.getenv('DROP_KEYSTORE')) signingConfig signingConfigs.release } }
+}
+
+dependencies {
+  implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.6.2' // opens Drop full screen in Chrome
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'                         // the relay and the mailbox
+}
