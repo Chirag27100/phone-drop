@@ -161,9 +161,11 @@ final class Host {
     } catch (JSONException | IllegalArgumentException | ActivityNotFoundException e) { /* not something our page sends */ }
   }
 
+  private final Runnable rest = () -> { if (one != this || busy > 0) return; WorkService.stop(app); if (screen == null) close(); };
   private void work() {
+    h.removeCallbacks(rest);
     if (busy > 0) WorkService.show(app, busyText);
-    else { WorkService.stop(app); if (screen == null) h.postDelayed(() -> { if (one == this && busy == 0 && screen == null) close(); }, 4000); } // a moment for "received" to reach the other phone
+    else h.postDelayed(rest, 6000); // not at once: "received" still has to reach the other phone, and without the service Android may freeze us right away
   }
 
   // ---- loading: Drop's own files from the app, the rest from the network

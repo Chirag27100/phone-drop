@@ -989,7 +989,7 @@ function appNames() { if (window.__app) __app.names(Object.fromEntries(Object.va
 // Inside the Android app (mobile/android): it keeps files moving when Drop is left, while there are any
 function appBusy() {
   if (!window.__app) return;
-  const on = [...xfers.values()].filter(x => ['connecting', 'sending', 'receiving'].includes(x.state));
+  const on = [...xfers.values()].filter(x => x.saving || ['connecting', 'sending', 'receiving'].includes(x.state));
   const x = on[0], f = x && friends[x.fid];
   __app.busy(on.length, !x ? '' : on.length > 1 ? `${on.length} transfers` : `${x.dir === 'out' ? 'Sending to' : 'Receiving from'} ${f ? nameOf(f) : 'a friend'}`);
 }
@@ -1044,6 +1044,7 @@ async function nudgeBack(x) {
 }
 // Leaving Drop mid-transfer: phones pause web pages, so say so where it'll be seen
 async function notifyPaused() {
+  if (window.__app) return; // the Android app keeps going
   const busy = [...xfers.values()].filter(x => ['connecting', 'sending', 'receiving'].includes(x.state));
   if (!busy.length || !('Notification' in window) || Notification.permission !== 'granted') return;
   const x = busy[0], who = nameOf(friends[x.fid]);
@@ -1398,11 +1399,13 @@ async function accept(x, sdp) {
           ch.send(JSON.stringify({ t: 'ok' }));
           // What actually arrived (read from our own copy, not what the sender said)
           try { const got = await filesOf(x); for (let i = 0; i < got.length; i++) x.meta[i].fmt = await sniff(got[i]); } catch (err) {}
+          x.saving = pref('autoSave', false) && !isIOS; // (the Android app stays awake until they're saved)
           setState(x, 'done', 'Received and checked.');
           if (!x.temp) rememberReceived(x).catch(() => {}); // a one-time link leaves nothing behind
-          if (pref('autoSave', false) && !isIOS) { // straight into Downloads / Gallery, no tap needed
+          if (x.saving) { // straight into Downloads / Gallery, no tap needed
             await sleep(500);
             await saveAll(x, false, true);
+            x.saving = false; appBusy();
           }
           buzz();
           setTimeout(() => closePc(x), 1500);

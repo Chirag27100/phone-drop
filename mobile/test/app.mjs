@@ -43,7 +43,7 @@ const phone = pageOf(9333), pc = pageOf(9444);
 const start = async () => { sh(`am start -W -n ${APP}/.MainActivity`); await hook(); };
 const hook = () => until('Drop to open in the app', async () => { const id = sh('pidof ' + APP).trim(); if (!id) return false; adb('forward', 'tcp:9333', 'localabstract:webview_devtools_remote_' + id); return await phone.run('return document.readyState === "complete"'); }, 60000);
 const kill = async () => { sh('am force-stop ' + APP); await W(1500); };
-const setup = p => p.run(`if (!__drop.me()) { delete window.PublicKeyCredential; for (let i = 0; i < 40 && $('setup').hidden; i++) await W(250); $('setupForm').requestSubmit(); for (let i = 0; i < 60 && !__drop.me(); i++) await W(250); } await W(1500); return { id: __drop.me().id, pub: __drop.me().pub }`);
+const setup = (p, name) => p.run(`if (!__drop.me()) { delete window.PublicKeyCredential; for (let i = 0; i < 40 && $('setup').hidden; i++) await W(250); $('setupName').value = '${name}'; $('setupForm').requestSubmit(); for (let i = 0; i < 60 && !__drop.me(); i++) await W(250); } await W(1500); return { id: __drop.me().id, pub: __drop.me().pub }`);
 const befriend = (p, o, name) => p.run(`__drop.friends()['${o.id}'] = { id: '${o.id}', name: '${name}', pub: '${o.pub}', confirmed: true, added: Date.now() }; dispatchEvent(new Event('online')); __drop.setPush && 0; return 1`);
 const save = p => p.run(`await new Promise((res, j) => { const r = indexedDB.open('pr-drop', 1); r.onerror = j; r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put(__drop.friends(), 'friends'); t.oncomplete = res; t.onerror = j; }; }); return 1`);
 const press = (p, text, within = 'body') => p.run(`for (let i = 0; i < 60; i++) { const b = [...document.querySelectorAll('${within} button')].find(b => b.offsetParent && b.textContent.includes('${text}')); if (b) { b.click(); return 1; } await W(500); } throw new Error('no button ${text}: ' + [...document.querySelectorAll('button')].filter(b => b.offsetParent).map(b => b.textContent.trim()).join(' / ').slice(0, 400))`);
@@ -61,7 +61,7 @@ try {
   chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--remote-debugging-port=9444', '--user-data-dir=' + fs.mkdtempSync(os.tmpdir() + '/drop-'), '--disable-features=WebRtcHideLocalIpsWithMdns', SITE + '/'], { stdio: 'ignore' });
   await start(); await until('the friend\u2019s Drop', () => pc.run('return !!window.__drop'));
   console.log('     ' + await phone.run('return navigator.userAgent'));
-  const me = await setup(phone), them = await setup(pc);
+  const me = await setup(phone, 'Ravi'), them = await setup(pc, 'Asha');
   await befriend(phone, them, 'Asha'); await befriend(pc, me, 'Ravi'); await save(phone); await save(pc);
   await kill(); await start(); await phone.run(`for (let i = 0; i < 40 && !__drop.me(); i++) await W(300); return 1`); // Drop reads its friends from its own storage
   await phone.run(`localStorage.setItem('drop-autoSave', 'true'); return 1`);
@@ -83,7 +83,7 @@ try {
     assert.ok(!new RegExp(APP + '/.MainActivity').test(sh('dumpsys activity activities')), 'the screen is gone');
     sh('cmd statusbar expand-notifications'); await W(1500); shot('background'); sh('cmd statusbar collapse'); sh('input keyevent KEYCODE_SLEEP');
     const x = await xfer(phone, 'big.bin'); console.log(`     swiped away at ${Math.round(at.done / at.total * 100)}%, now ${x && Math.round(x.done / x.total * 100)}% (${x && x.state})`); assert.ok(at.done < at.total * 0.9 && x, 'still going when it was swiped away');
-    const t = Date.now(); await until('the big file in Downloads', () => sh('sha256sum /sdcard/Download/big.bin').startsWith(sum), 420000); console.log(`     finished ${Math.round((Date.now() - t) / 1000)} s later`);
+    const t = Date.now(); await until('the whole file to arrive', async () => /WorkService/.test(services()) ? (await xfer(phone, 'big.bin')).state === 'done' : true, 420000); await until('the big file in Downloads', () => sh('sha256sum /sdcard/Download/big.bin').startsWith(sum), 40000).catch(e => { throw new Error(e.message + ': ' + sh('ls -la /sdcard/Download') + adb('logcat', '-d').split('\n').filter(l => /houseofchirag/.test(l) && /freez|kill|FGS|died/i.test(l)).slice(-8).join('\n')); }); console.log(`     finished ${Math.round((Date.now() - t) / 1000)} s later`);
     await until('the app to rest', () => !/WorkService/.test(services()), 40000);
     sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard'); ok('160 MB keeps arriving with Drop swiped away and the screen off, and is saved intact; then the app rests');
   });
@@ -100,7 +100,8 @@ try {
 
   await part('share out, camera, back', async () => {
     await phone.run(`await navigator.share({ files: [new File(['hi'], 'out.txt', { type: 'text/plain' })] }); return 1`); await W(2500); shot('share-out');
-    assert.ok(/ChooserActivity|ResolverActivity/i.test(sh('dumpsys activity activities | grep -i resumed')), 'Android\u2019s share menu is open'); sh('input keyevent KEYCODE_BACK'); await W(1500); ok('Share opens Android\u2019s own share menu');
+    assert.ok(/ChooserActivity|ResolverActivity/i.test(sh('dumpsys activity activities | grep -i resumed')), 'Android\u2019s share menu is open'); ok('Share opens Android\u2019s own share menu');
+    await until('Drop to be in front again', async () => { if (sh('dumpsys activity activities | grep -i resumed').includes(APP + '/.MainActivity')) return true; sh('input keyevent KEYCODE_BACK'); await W(2500); return false; }); await W(1500);
     assert.equal(await phone.run(`const s = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }); const n = s.getTracks().map(t => t.kind).sort().join(); s.getTracks().forEach(t => t.stop()); return n`), 'audio,video'); ok('the camera and microphone work');
     await phone.run(`$('settingsBtn').click(); await W(800); return 1`); const before = await phone.run(`return document.querySelectorAll('dialog[open]').length`); shot('settings'); sh('input keyevent KEYCODE_BACK'); await W(1200);
     if (before) assert.equal(await phone.run(`return document.querySelectorAll('dialog[open]').length`), before - 1, 'Back closes what is on top');
@@ -119,7 +120,7 @@ try {
 
   await part('a new app', async () => {
     await kill(); await start(); await W(6000); assert.equal(await phone.run(`return $('appSheet').open`), false, 'nothing to say when the app is the newest');
-    newest = 99; await kill(); await start(); await until('the update message', () => phone.run(`return $('appSheet').open`), 20000); shot('update'); await press(phone, 'Update', '#appSheet');
+    newest = 99; await kill(); await start(); await until('the update message', () => phone.run(`return $('appSheet').open`), 20000); await W(2500); shot('update'); await press(phone, 'Update', '#appSheet');
     await until('the website to open in the browser', () => appPage && !/DropApp/.test(appPage), 40000); await W(4000); shot('update-page'); ok('a newer app is announced when Drop opens, and Update opens the website in the browser');
     await kill(); await start(); await W(6000); assert.equal(await phone.run(`return $('appSheet').open`), false); newest = 0; ok('and it does not ask again the same day');
   });
