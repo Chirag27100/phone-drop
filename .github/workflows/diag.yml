@@ -5,7 +5,7 @@ jobs:
   look:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { wait: [25, 26, 120, 121] } }
+    strategy: { fail-fast: false, matrix: { wait: [24, 25, 26] } }
     steps:
       - uses: actions/download-artifact@v4
         with: { name: drop-android-release, run-id: 51925423748, github-token: '${{ github.token }}' }
@@ -16,8 +16,9 @@ jobs:
           adb shell am start -W -n com.houseofchirag.drop/.MainActivity
           for i in 1 2 3 4 5 6; do sleep 5; echo "T$i $(adb shell dumpsys activity activities | grep -m1 ResumedActivity)"; done
           adb exec-out screencap -p > shot-1.png
-          echo LOGS; adb logcat -d | grep -iE "ActivityTaskManager|ActivityManager|houseofchirag|chromium|AndroidRuntime|am_|HOME" | grep -v "gms" | cut -c1-330 | head -90
-          echo EVENTS; adb logcat -d -b events | grep -E "wm_|am_(proc|crash|anr|kill)" | grep -iE "drop|launcher" | cut -c1-260 | head -50
+          echo LOGS; adb logcat -d | grep -iE "Killing|has died|force.?stop|forceStop|WebViewUpdate|WebViewFactory|depends on|PackageManager.*webview|lowmemory|AndroidRuntime|ANR in|Fatal|obituary" | cut -c1-330 | tail -60
+          echo EVENTS; adb logcat -d -b events | grep -E "am_kill|am_proc_died|am_crash|am_anr|wm_finish|wm_destroy|wm_on_destroy|wm_relaunch|am_force" | cut -c1-260 | tail -40
+          echo EXIT; adb shell dumpsys activity exit-info com.houseofchirag.drop | head -40
           adb shell am start -W -n com.houseofchirag.drop/.MainActivity; sleep 15; echo "AGAIN $(adb shell dumpsys activity activities | grep -m1 ResumedActivity)"; adb exec-out screencap -p > shot-2.png
           adb shell pm get-app-links com.houseofchirag.drop
           X
