@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.13' }
+        with: { gradle-version: '8.13', cache-read-only: false } # kept between builds, so Maven Central isn't asked every time
       - name: Build
         run: |
           cd mobile/android
@@ -96,7 +96,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.13' }
+        with: { gradle-version: '8.13', cache-read-only: false } # kept between builds, so Maven Central isn't asked every time
       - name: Build and sign
         env:
           KEY: ${{ secrets.DROP_KEYSTORE_B64 }}
