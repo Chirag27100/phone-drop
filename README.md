@@ -6,7 +6,10 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
 
 ## Using it
 - **Add a friend once:** Add friend, then one of you shows the code and the other taps *Scan their code*. Or *Share a
-  link instead*: it works once, for 24 hours, and you confirm before they're added.
+  link instead*: it works once, for 24 hours, and you confirm before they're added. If a link opens in the browser
+  instead of your Drop app, copy it and use *Paste* in Add a friend.
+- **Find someone by Drop ID:** type their ID in Add a friend while you both have Drop open. The search is a live question
+  over the relay that only their Drop can answer; nothing is saved. If their Drop is closed: *No user found*.
 - **Send:** tap Send next to a friend and pick photos, videos or files (on a laptop also a whole folder, or drag files
   onto the page). On Android, *Share → Drop* from any app. They tap Accept.
 - **Receive:** Save to Photos (iPhone), Save to Gallery (Android) or Download / Save to folder (laptop). Received files

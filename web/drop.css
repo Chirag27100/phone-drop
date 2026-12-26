@@ -471,6 +471,10 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .near-refresh.spin .ic { animation:nearspin .8s linear infinite; }
 @keyframes nearspin { to { transform:rotate(360deg); } }
 .near-empty { margin:8px 0 0; color:var(--muted); font-size:14px; }
+.my-id { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:6px 10px; margin:14px 0 18px; }
+.my-id span { color:var(--muted); font-size:13px; } .my-id b { font-size:17px; letter-spacing:.04em; font-variant-numeric:tabular-nums; user-select:all; -webkit-user-select:all; }
+.field.find { grid-template-columns:minmax(0,1fr) auto auto; margin:8px 0 4px; } .field.find .btn { padding:0 14px; }
+.setup-link { display:grid; gap:12px; margin:16px 0 8px; padding:4px 16px 16px; border-radius:var(--r-md); background:var(--card-2); }
 .near-add { gap:12px; } .near-add .who { flex:1; min-width:0; display:grid; gap:2px; }
 .near-add .who b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .near-add .who small { color:var(--muted); font-size:13px; }
 .near-add .btn { height:36px; padding:0 16px; font-size:14px; }

@@ -43,6 +43,10 @@
     <span class="art art-send" aria-hidden="true"></span>
     <p class="big">Send photos and files to friends</p>
     <p class="muted">Full quality, phone to phone, end-to-end encrypted. Works between iPhone, Android and laptops.</p>
+    <div class="setup-link" id="setupLink" hidden>
+      <p class="hint"><b>Already have Drop on this device?</b> Don't set it up again. Copy this link, open your Drop app, tap <b>Add a friend</b>, then <b>Paste</b>.</p>
+      <button class="btn" id="setupLinkCopy" type="button">Copy link for my Drop app</button>
+    </div>
     <div id="setupNew">
       <form class="field" id="setupForm" autocomplete="off">
         <input id="setupName" maxlength="40" placeholder="Name this device" aria-label="Name this device">
@@ -465,6 +469,11 @@
         <span class="row-text"><b>Show me to people nearby</b><small>While Drop is open, people on the same Wi-Fi can see your name and ask to send you files</small></span>
         <input type="checkbox" class="switch" id="prefNearby">
       </label>
+      <label class="lrow">
+        <span class="round"><i class="ic" data-ic="userplus"></i></span>
+        <span class="row-text"><b>Let people find me by my Drop ID</b><small>Only while Drop is open, and only people who have your ID. You still accept each one</small></span>
+        <input type="checkbox" class="switch" id="prefFindable">
+      </label>
       <form class="field" id="pinSetForm" hidden autocomplete="off">
         <input id="pinSet" type="password" inputmode="numeric" maxlength="12" placeholder="New PIN (4 to 12 digits)" aria-label="New PIN">
         <button class="btn" type="submit">Set PIN</button>
@@ -723,6 +732,16 @@
   <div class="qr" id="myQr"></div>
   <p class="qr-name"><b id="myCodeName"></b></p>
   <p class="hint center">One of you shows this code, the other taps <b>Scan their code</b>. Keep it on screen until it says they were added.</p>
+  <p class="my-id"><span>My Drop ID</span><b id="myId"></b><button class="btn small quiet" id="myIdCopy" type="button">Copy</button></p>
+  <p class="label">Got a link or a Drop ID?</p>
+  <form class="field find" id="findForm" autocomplete="off">
+    <input id="findText" maxlength="2000" placeholder="Paste a link or type an ID" aria-label="A friend's link or Drop ID" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <button class="btn quiet" id="findPaste" type="button">Paste</button>
+    <button class="btn" id="findBtn" type="submit">Find</button>
+  </form>
+  <div class="list plain" id="findList"></div>
+  <p class="hint" id="findMsg" role="status" hidden></p>
+  <p class="hint">An ID only works while you both have Drop open. Searches aren't saved anywhere.</p>
   <div id="addNear" hidden>
     <p class="label">People near me</p>
     <div class="list plain" id="addNearList"></div>

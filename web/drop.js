@@ -446,12 +446,12 @@ function connectRelay() {
   client.on('connect', () => {
     relayUp = true;
     client.subscribe(TOPIC(me.id));
-    nearKey = ''; joinNearby();
+    nearKey = ''; joinNearby(); listenForFinds();
     announce(); render();
   });
   client.on('close', () => { relayUp = false; render(); });
   client.on('offline', () => { relayUp = false; render(); });
-  client.on('message', (topic, payload) => (topic.startsWith('pr-drop/near/') ? onNear(payload) : onRelay(payload)).catch(() => {}));
+  client.on('message', (topic, payload) => (topic.startsWith('pr-drop/near/') ? onNear(payload) : topic.startsWith('pr-drop/find/') ? onFind(payload) : onRelay(payload)).catch(() => {}));
 }
 
 // Encrypt a message for one friend and publish it to their inbox
@@ -509,8 +509,8 @@ async function onRelay(payload) {
   let pub = f && f.pub;
   if (!f) {
     // Only a "hello" from someone with our code (on screen now) or a link we shared may come from a stranger
-    const near = nearOn() && nearby.has(env.f);
-    if ((!invite && !liveLinks().length && !liveShares().length && !near) || typeof env.k !== 'string' || (await idOf(env.k)) !== env.f) return;
+    const near = nearOn() && nearby.has(env.f), byId = hunt || idAsked.has(env.f) || finders.has(env.f); // Drop ID: a search or request under way
+    if ((!invite && !liveLinks().length && !liveShares().length && !near && !byId) || typeof env.k !== 'string' || (await idOf(env.k)) !== env.f) return;
     if (near && nearby.get(env.f).pub !== env.k) return;
     pub = env.k;
   }
@@ -524,6 +524,23 @@ async function onRelay(payload) {
   if ((!stored && Math.abs(Date.now() - msg.ts) > MAX_AGE) || seenMids.has(msg.mid)) return;
   seenMids.set(msg.mid, Date.now());
   if (seenMids.size > 2000) for (const [m, t] of seenMids) if (Date.now() - t > MAX_AGE) seenMids.delete(m);
+
+  // Drop ID: the answer to our search, a request from someone who found us, or their answer to ours
+  if (msg.t === 'found') {
+    if (hunt && msg.q === hunt.q && (await dropIdOf(pub)) === hunt.id) hunt.done({ id: env.f, pub, name: cleanName(msg.name) || 'Someone' });
+    return;
+  }
+  if ((!f || f.temp) && (msg.t === 'idask' || msg.t === 'welcome' || msg.t === 'befriendNo')) {
+    const asked = idAsked.get(env.f);
+    if (msg.t === 'idask' && !asked) { await gotIdAsk(env.f, pub, msg.name); return; }
+    if (asked) {
+      idAsked.delete(env.f);
+      if (msg.t === 'befriendNo') { toast(`${asked.name} didn't add you as a friend.`); return; }
+      requests.delete(env.f);
+      f = friends[env.f] = { id: env.f, name: cleanName(msg.name) || asked.name, pub, confirmed: false, added: Date.now() }; // the switch below confirms and saves them
+      if (addSheet.open) closeAdd();
+    }
+  }
 
   // Someone we only know for now (they were nearby, or used a one-time link) scanned our code: treat
   // them like anyone new, so they're saved as a friend (or as our device) instead of staying temporary
@@ -588,6 +605,10 @@ async function onRelay(payload) {
       if (!f.confirmed) { f.confirmed = true; await saveFriends(); }
       await signal(f, { t: 'welcome', name: me.name });
       break;
+    case 'idask': // we both asked by Drop ID, or they lost us: we're friends
+      if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); leavePushAddress(); }
+      await signal(f, { t: 'welcome', name: me.name }, true);
+      break;
     case 'befriend': // a friend request from someone nearby
       if (f.temp) { if (nearOn() && nearby.has(f.id)) gotNearRequest(f.id, f.pub, msg.name); break; }
       if (!f.confirmed && !(f.hello && f.hello.near)) break;
@@ -630,6 +651,7 @@ function announce() {
     }
     signal(f, { t: 'here', name: me.name });
   }
+  askAgain(); // friend requests by Drop ID
 }
 setInterval(announce, 25000);
 const online = id => Date.now() - (seen.get(id) || 0) < 60000;
@@ -657,15 +679,15 @@ async function answerRequest(r, yes) {
   if (l) l.used = true; // a link adds one friend at most
   if (r.token) for (const [id, o] of requests) if (o.token === r.token) requests.delete(id);
   await saveLinks();
-  if (r.near && !yes) { // tell them, so they stop asking; and don't ask us again this time
-    nearIgnored.add(r.id);
+  if ((r.near || r.byId) && !yes) { // tell them, so they stop asking; and don't ask us again this time
+    (r.byId ? idIgnored : nearIgnored).add(r.id);
     signal({ id: r.id, pub: r.pub }, { t: 'befriendNo', name: me.name }, true).catch(() => {});
   }
   if (yes) {
     const f = friends[r.id] = { id: r.id, name: r.name, pub: r.pub, confirmed: true, added: Date.now() };
     keyCache.delete(r.id);
     await saveFriends();
-    await signal(f, { t: 'welcome', name: me.name });
+    await signal(f, { t: 'welcome', name: me.name }, !!r.byId); // by ID: they haven't saved us yet, so our key goes along
     seen.set(f.id, Date.now());
     toast(`${f.name} added as a friend.`);
     leavePushAddress();
@@ -711,6 +733,149 @@ function renderAddNear() {
     row.append(a, who, b); box.append(row);
   }
 }
+
+// ================================================================ DROP ID (find someone who's online)
+// Every user has a short Drop ID (K7QM-4XT9-2BHD), worked out from their public key. Nothing keeps a
+// list of them: a search is a live question over the relay, and only that person's own Drop, open on
+// screen right now, can answer it. If it's closed, nobody answers and the search finds no one.
+//  - The question goes to a topic made from a hash of the ID. It carries the asker's public key and
+//    no name. The relay passes messages on and keeps none (we never ask it to).
+//  - The answer (their name) is encrypted for the asker, and counts only if the key it came with
+//    really gives that ID, so nobody else can answer for them.
+//  - A request then goes the same way, and they accept after checking the safety code. Searches and
+//    requests are kept in memory only, on both sides; saving starts when they accept.
+// Hooks elsewhere: connectRelay (listen), onRelay (found / idask / welcome / befriendNo), announce
+// (ask again until they answer), answerRequest and render (the request card), start (setup's note).
+const ID_CHARS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // no I, L, O or U: easy to read out and type
+const FIND_WAIT = 8000, ASK_LIFE = 10 * 60 * 1000;
+const findable = () => pref('findable', true);
+let myDropId = '', findOn = '';
+let hunt = null;               // our search now: { id, q, done }
+const idAsked = new Map();     // people we asked, waiting for their yes: id -> { id, pub, name, until }
+const finders = new Map();     // people who just found us, so may ask: id -> until
+const idIgnored = new Set();   // people we said no to: they don't find us again until Drop is reopened
+let findTimes = [];            // when we answered searches lately (a limit against flooding)
+async function dropIdOf(pub) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode('pr-drop-id|' + pub)));
+  let bits = 0, n = 0, out = '';
+  for (const b of h) {
+    bits = (bits << 8) | b; n += 8;
+    while (n >= 5 && out.length < 12) { n -= 5; out += ID_CHARS[(bits >> n) & 31]; }
+    bits &= (1 << n) - 1;
+    if (out.length === 12) break;
+  }
+  return out;
+}
+const showId = id => id.replace(/(.{4})(?=.)/g, '$1-');
+// The Drop ID in what someone typed or pasted (also inside a longer message), or null
+function parseDropId(text) {
+  const clean = s => { s = s.replace(/[\s-]/g, '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1'); return s.length === 12 && [...s].every(c => ID_CHARS.includes(c)) ? s : null; };
+  const t = String(text || '').trim(), m = /(?:^|[^A-Za-z0-9-])([A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4})(?![A-Za-z0-9-])/.exec(t);
+  return clean(t) || (m && clean(m[1])) || null;
+}
+const findTopic = async id => 'pr-drop/find/' + b64u(await crypto.subtle.digest('SHA-256', enc.encode('pr-drop-find|' + id))).slice(0, 32);
+async function listenForFinds() {
+  if (!myDropId) myDropId = await dropIdOf(me.pub);
+  if (!findOn) findOn = await findTopic(myDropId);
+  if (relayUp && findable()) client.subscribe(findOn);
+}
+// Someone is looking for our ID: answer them alone, if we're here and want to be found
+async function onFind(payload) {
+  let m; try { m = JSON.parse(dec.decode(payload)); } catch (e) { return; }
+  if (!m || m.v !== 1 || typeof m.id !== 'string' || typeof m.pub !== 'string' || typeof m.q !== 'string' || m.q.length > 40) return;
+  if (!findable() || document.hidden || m.id === me.id || idIgnored.has(m.id) || Math.abs(Date.now() - (m.ts || 0)) > MAX_AGE) return;
+  findTimes = findTimes.filter(t => Date.now() - t < 60000);
+  if (findTimes.length >= 40) return;
+  findTimes.push(Date.now());
+  if ((await idOf(m.pub)) !== m.id) return;
+  finders.set(m.id, Date.now() + ASK_LIFE);
+  if (finders.size > 200) finders.delete(finders.keys().next().value);
+  await signal({ id: m.id, pub: m.pub }, { t: 'found', q: m.q, name: me.name }, true);
+}
+// Look for an ID. Gives { id, pub, name }, or null when nobody answered (their Drop isn't open).
+async function findUser(id) {
+  const h = hunt = { id, q: rand(9), done: null }, topic = await findTopic(id);
+  const answer = new Promise(res => { h.done = res; });
+  for (const wait of [0, 2500, 5000]) setTimeout(() => { // the relay gives no receipts: ask three times
+    if (hunt === h && relayUp) client.publish(topic, JSON.stringify({ v: 1, q: h.q, id: me.id, pub: me.pub, ts: Date.now() }));
+  }, wait);
+  const got = await Promise.race([answer, sleep(FIND_WAIT).then(() => null)]);
+  if (hunt === h) hunt = null;
+  return got;
+}
+async function askById(p) {
+  const r = requests.get(p.id);
+  if (r) { await answerRequest(r, true); return true; } // they asked us first: that's a yes
+  idAsked.set(p.id, { id: p.id, pub: p.pub, name: p.name, until: Date.now() + ASK_LIFE });
+  return signal(p, { t: 'idask', name: me.name }, true);
+}
+function askAgain() { // with announce(): every 25 s while we're here, and when we come back
+  for (const [id, p] of idAsked) if (p.until < Date.now()) idAsked.delete(id); else signal(p, { t: 'idask', name: me.name }, true);
+  let gone = false;
+  for (const [id, r] of requests) if (r.byId && r.until < Date.now()) { requests.delete(id); gone = true; } // they stopped asking
+  if (gone) render();
+}
+async function gotIdAsk(id, pub, name) {
+  if (idIgnored.has(id) || !((finders.get(id) || 0) > Date.now())) return;
+  finders.set(id, Date.now() + ASK_LIFE);
+  const cur = requests.get(id);
+  if (cur) { if (cur.byId) cur.until = Date.now() + ASK_LIFE; return; }
+  const r = { id, name: cleanName(name) || 'Someone', pub, byId: true, until: Date.now() + ASK_LIFE };
+  requests.set(id, r); r.code = await safetyCode(r);
+  friendsSig = ''; buzz(); render();
+  toast(`${r.name} found you by your Drop ID and wants to be your friend.`);
+}
+// ---- the box in Add a friend: a link, or a Drop ID
+let findRun = 0;
+function findSay(text) { $('findMsg').hidden = !text; $('findMsg').textContent = text || ''; }
+function findReset() { findRun++; hunt = null; $('findText').value = ''; $('findBtn').disabled = false; $('findList').textContent = ''; findSay(''); }
+async function findGo(text) {
+  text = String(text || '').trim();
+  $('findList').textContent = '';
+  if (!text) { findSay('Paste a link, or type a Drop ID.'); return; }
+  if (parseInvite(text) || parseGet(text)) { findReset(); scanUse(text); return; }
+  const id = parseDropId(text);
+  if (!id) { findSay(/^https?:/i.test(text) ? "That link isn't a friend link. Ask them to tap Share a link again." : 'A Drop ID has 12 letters and numbers, like K7QM-4XT9-2BHD.'); return; }
+  if (id === myDropId) { findSay("That's your own Drop ID. Send it to a friend, so they can find you."); return; }
+  if (!relayUp) { findSay("You're offline. Connect to the internet, then search again."); return; }
+  const run = ++findRun, b = $('findBtn');
+  b.disabled = true; findSay('Searching\u2026');
+  const p = await findUser(id).catch(() => null);
+  if (run !== findRun) return; // closed, or searched again
+  b.disabled = false;
+  if (!p) { findSay('No user found. Check the ID, and ask them to have Drop open right now.'); return; }
+  findSay('');
+  const row = el('div', 'lrow near-add'), a = el('span', 'avatar near', p.name.trim().charAt(0).toUpperCase() || '?'), who = el('div', 'who');
+  who.append(el('b', '', p.name), el('small', '', 'Online now'));
+  const cur = friends[p.id], friend = cur && cur.confirmed && !cur.temp;
+  const send = el('button', 'btn small', friend ? 'Friends' : idAsked.has(p.id) ? 'Requested' : 'Send request');
+  send.type = 'button'; send.disabled = friend || idAsked.has(p.id);
+  send.addEventListener('click', async () => {
+    tap(); send.disabled = true;
+    const ok = await askById(p).catch(() => false);
+    if (friends[p.id] && friends[p.id].confirmed && !friends[p.id].temp) { closeAdd(); return; }
+    if (!ok) { idAsked.delete(p.id); send.disabled = false; findSay("Couldn't send it: you're offline. Try again."); return; }
+    send.textContent = 'Requested';
+    findSay(`Their screen shows the safety code ${await safetyCode(p)}. Keep Drop open until they accept.`);
+  });
+  row.append(a, who, send); $('findList').replaceChildren(row);
+  if (friend) { signal(cur, { t: 'idask', name: me.name }, true); findSay(`${nameOf(cur)} is already a friend.`); } // if they lost us, this asks them again
+}
+$('findForm').addEventListener('submit', e => { e.preventDefault(); tap(); $('findText').blur(); findGo($('findText').value); });
+$('findPaste').addEventListener('click', async () => {
+  tap();
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch (e) { $('findText').focus(); findSay('Hold your finger on the box and choose Paste.'); return; }
+  $('findText').value = t.trim().slice(0, 2000); findGo(t);
+});
+$('myIdCopy').addEventListener('click', async () => {
+  tap(); if (!myDropId) return;
+  try { await navigator.clipboard.writeText(showId(myDropId)); toast('Drop ID copied. Keep Drop open while they search for you.'); }
+  catch (e) { toast(`Your Drop ID is ${showId(myDropId)}`); }
+});
+$('prefFindable').checked = findable();
+$('prefFindable').addEventListener('change', e => { setPref('findable', e.target.checked); if (e.target.checked) listenForFinds(); });
+// ================================================================ end of DROP ID
 
 function parseInvite(text) {
   const a = /#a=([A-Za-z0-9_-]{40,}\.[A-Za-z0-9_-]+\.[0-9a-z]*\.1?\.[^\s#]*)/.exec(String(text || ''));
@@ -1519,7 +1684,7 @@ function render() {
     for (const r of requests.values()) {
       const li = el('li', 'friend request');
       const info = el('div', 'who');
-      info.append(el('b', '', r.name), el('small', '', r.near ? `Nearby, wants to be your friend. Safety code ${r.code || ''}: check it matches their screen.` : 'Wants to be your friend (used your shared link)'));
+      info.append(el('b', '', r.name), el('small', '', r.near || r.byId ? `${r.near ? 'Nearby, wants' : 'Found you by your Drop ID, and wants'} to be your friend. Safety code ${r.code || ''}: check it matches their screen.` : 'Wants to be your friend (used your shared link)'));
       const yes = el('button', 'btn', 'Add'), no = el('button', 'btn quiet', 'Ignore');
       yes.addEventListener('click', () => answerRequest(r, true));
       no.addEventListener('click', () => answerRequest(r, false));
@@ -1727,13 +1892,15 @@ function openAdd() {
     $('myQr').innerHTML = qrSvg(inviteUrl());
   } catch (e) { $('myQr').textContent = 'QR code unavailable.'; }
   $('myCodeName').textContent = me.name;
+  findReset(); $('myId').textContent = myDropId ? showId(myDropId) : '';
+  if (!myDropId) dropIdOf(me.pub).then(id => { myDropId = id; $('myId').textContent = showId(id); });
   renderAddNear();
   if (addSheet.showModal) addSheet.showModal(); else addSheet.setAttribute('open', '');
 }
 function closeAdd() { invite = null; if (addSheet.open) addSheet.close(); }
 $('addBtn').addEventListener('click', openAdd);
 $('addClose').addEventListener('click', closeAdd);
-addSheet.addEventListener('close', () => { invite = null; }); // the scanner has its own Close
+addSheet.addEventListener('close', () => { invite = null; findReset(); }); // the scanner has its own Close
 $('copyInvite').addEventListener('click', async () => {
   const url = await newLink();
   const note = 'Works once, for 24 hours. You can close Drop: when they open the link, you\'ll be asked to add them next time you open Drop.';
@@ -5231,9 +5398,18 @@ async function start() {
     if (inAppBrowser()) { // a user made here would be lost: open Drop in the phone's own browser instead
       $('setupNew').hidden = true; $('setupInApp').hidden = false;
       $('inAppCopy').addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(location.href); toast('Link copied. Paste it in Safari or Chrome.'); } catch (e) { toast('Tap ⋯ and choose Open in browser.'); }
+        try { await navigator.clipboard.writeText(location.href); toast('Link copied. Paste it in Safari or Chrome, or in Drop under Add a friend.'); } catch (e) { toast('Tap ⋯ and choose Open in browser.'); }
       });
       return;
+    }
+    // A friend's link opened in the browser, but Drop is already on this phone's Home Screen: the app
+    // keeps its own friends, so take the link there instead of making a second user here
+    if (!standalone() && (parseInvite(location.hash) || parseGet(location.hash))) {
+      $('setupLink').hidden = false;
+      $('setupLinkCopy').addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(location.href); toast('Link copied. Open your Drop app, tap Add a friend, then Paste.'); }
+        catch (e) { toast('Hold the address at the top of the browser to copy the link.'); }
+      });
     }
     const guess = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Laptop';
     $('setupName').value = guess;
