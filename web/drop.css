@@ -680,7 +680,9 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .cam-time { position:absolute; top:10px; left:50%; transform:translateX(-50%); padding:4px 12px; border-radius:999px; background:#FF3B30; color:#fff; font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; }
 .cam-note { margin:0; color:rgba(255,255,255,.65); font-size:12.5px; line-height:1.4; text-align:center; }
 .cam-preview { position:relative; min-height:0; margin:0 12px; }
-.cam-preview img, .cam-preview video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+#dcPhone { justify-self:center; }
+.cam-big { position:absolute; inset:0; display:grid; place-items:center; }
+.cam-preview img, .cam-preview canvas, .cam-preview video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
 .scan-stage { position:absolute; inset:0; overflow:hidden; touch-action:none; }
 .scan-frame { position:absolute; left:50%; top:42%; width:min(68vw, 46vh, 340px); aspect-ratio:1; transform:translate(-50%, -50%); border:3px solid #fff; border-radius:28px;
   box-shadow:0 0 0 200vmax rgba(0,0,0,.4); pointer-events:none; }
