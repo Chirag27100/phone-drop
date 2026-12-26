@@ -209,6 +209,10 @@ Several features were built at the same time, each in its own session and branch
 - **`a026351` The live map** follows a friend who is sharing their location.
 - **Selfies in Drop's camera** are saved the way the preview showed them.
 
+**Drop's own camera was removed in v43.** Its photos came out reversed, then blank, and could close the whole app on some
+phones by using up their memory. The phone's own camera app takes better photos, so people now send those from the gallery.
+The document and code scanners stayed.
+
 Two planned features, offline QR and view-once photos, were not built. Their branches contain no work.
 
 ---
@@ -530,7 +534,7 @@ a safety code.
 - A batch can hold up to 100 people. People who arrive in the next 5 minutes can be included.
 - One card sums up the result. Receivers can decline everything from one sender in one tap.
 
-### 9.3 Camera, scanner and editor
+### 9.3 Scanners and editor
 - **Document scanner.** Finds the four edges of a page, waits until it's still, takes the photo and straightens it.
   Looks are Colour, Clean and Black and white. Pages become one PDF, which can have a password (AES-256). All of this
   happens on the phone.
@@ -538,7 +542,6 @@ a safety code.
   every sensible four-sided shape is scored. The best one wins if it is good enough.
 - **Code scanner.** Uses the phone's own reader where available, and jsQR as well. It can also read a code from a
   screenshot.
-- **Drop camera.** Takes photos, or HD or 4K video with sound. Then choose Retake, Save or Send.
 - **Photo editor.** Crop, rotate, flip, draw and blur. An edited photo is a new image, so it is no longer the
   untouched original.
 
@@ -685,7 +688,7 @@ All three passed on v37.
 4. Restore the same user on another device with the passkey.
 5. Save received files on that device, then log it out from the first.
 6. Scan a paper page and check the text is sharp and not mirrored.
-7. Record a video and check it has sound. Take a selfie and check its direction.
+7. Scan a two-page document and check both pages are readable.
 8. Send to everyone nearby with three phones.
 9. Share a location, lock the phone, and check that it says "paused".
 
@@ -699,7 +702,6 @@ All three passed on v37.
 | No TURN relay on the live site | Transfers can fail between networks that block direct links | Code ready, needs setting up |
 | Friend request, then sending before they accept | They may have you as a friend while you don't have them | Found by reading the code, not reproduced |
 | Newest features untested on phones | Unknown problems are possible | Needs the checklist above |
-| Selfie videos in Drop's camera look reversed | The preview is like a mirror, but the recorded video is the other way round. Selfie photos are saved as previewed | Not fixed for videos |
 | Offline QR | Planned | Not built |
 | View-once photos | Planned | Not built |
 | Netlify badge on the site | Harmless errors in the browser console | May be possible to turn off in Netlify |
@@ -746,7 +748,6 @@ Effort is a rough comparison: small, medium or large.
 ### 16.4 Camera and documents
 - **Searchable PDFs** with text recognition on the phone.
 - **Sign a PDF** and fill in simple forms.
-- **Selfie videos saved as previewed,** like selfie photos already are.
 - **ID card mode:** front and back on one page.
 - **Combine and reorder** pages from existing PDFs.
 
@@ -909,7 +910,8 @@ complaints.
 | 26 Dec | `f7c6885` | Camera merged, v35 |
 | 26 Dec | `a026351` | Live map for shared location |
 | 26 Dec | `3ab1930` | Cache version v36 |
-| 26 Dec | (this one) | Selfies saved as previewed, this book added, v37 |
+| 26 Dec | `aa6c47e` | Selfies saved as previewed, this book added, v37 |
+| 26 Dec | (this one) | Drop's camera removed, v43 |
 
 ---
 

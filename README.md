@@ -20,7 +20,6 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
   uploaded encrypted to Drop's server; their Drop collects and checks them the next time it opens. Up to 1 GB per send.
 - **Scan a document:** aim at the page; its edges are found on the phone and the photo is taken once it holds still.
   Keep turning pages, then *Done* makes one PDF.
-- **Camera:** take a photo or record a video in Drop and send it straight away.
 - **Bell (top right):** what happened lately (files, asks, reactions, friend requests), kept on this device only. Slide one
   off to delete it.
 - **Fastest when together:** Personal Hotspot on one phone, the other joins it (no mobile data used).

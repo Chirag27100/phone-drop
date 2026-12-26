@@ -2483,7 +2483,6 @@ const ICONS = {
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   alert: '<path d="M12 7.5v6"/><circle cx="12" cy="17" r=".6"/><circle cx="12" cy="12" r="9"/>',
-  camera: '<path d="M4 8a2 2 0 0 1 2-2h2l1.5-2.5h5L16 6h2a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.6"/>',
   torch: '<path d="M13 2.5 5 13.5h6l-1 8 8.5-11.5h-6.5z"/>',
   spark: '<path d="M12 3.5c.6 4.2 2.3 6 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5 4.2-.5 5.9-2.3 6.5-6.5z"/>',
 };
@@ -4493,15 +4492,15 @@ function qrFromPixels(jsQR, px, W, H) {
 }
 // [cam-pure:end]
 
-// ---- Shared by the three camera views: open, stop, torch, zoom, tap to focus, take a still
+// ---- Shared by the document scanner and the code scanner: open, stop, torch, zoom, tap to focus, take a still
 const camOk = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 const camStop = stream => { if (stream) stream.getTracks().forEach(t => t.stop()); };
-async function camOpen({ facing = 'environment', w = 1920, h = 1080, audio = false } = {}) {
-  const video = { facingMode: { ideal: facing }, width: { ideal: w }, height: { ideal: h } };
-  try { return await navigator.mediaDevices.getUserMedia({ video, audio }); }
+async function camOpen({ w = 1920, h = 1080 } = {}) { // the back camera
+  const video = { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h } };
+  try { return await navigator.mediaDevices.getUserMedia({ video }); }
   catch (e) {
     if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e;
-    return navigator.mediaDevices.getUserMedia({ video: true, audio }); // a camera that dislikes the sizes asked for
+    return navigator.mediaDevices.getUserMedia({ video: true }); // a camera that dislikes the sizes asked for
   }
 }
 // Why the camera didn't open, in plain words
@@ -4599,17 +4598,12 @@ function camPoint(v, x, y) {
   const b = camFitBox(v);
   return { x: (x - b.r.left - b.ox) / (v.videoWidth * b.s), y: (y - b.r.top - b.oy) / (v.videoHeight * b.s) };
 }
-// A still: the camera's own photo, or a video frame where there's none. mirror: save it the way a
-// mirrored preview showed it (selfies).
-// Phones give a web page little memory, and a full-size photo unpacked takes 50 to 200 MB: a few of
-// those and the whole page is closed. So the camera's photo is never unpacked here. Its size, and
-// whether it's empty, are read from the file, and mirroring is a note in the file (EXIF orientation).
-const CAM_PX = 12.6e6;     // as big as we ask for: 12 megapixels, what phones' own cameras save by default
+// A still: the camera's own photo, or a video frame where there's none (or it came out empty)
+const CAM_PX = 12.6e6;     // as big as we ask for: 12 megapixels. Bigger ones can use up a phone's memory
 let camFails = 0;          // photos in a row this camera didn't manage: after two, video frames
-const camOwn = () => 'ImageCapture' in window && camFails < 2 && !camLight();
-async function camStill(stream, video, mirror = false) {
+async function camStill(stream, video) {
   const track = stream.getVideoTracks()[0], seen = camPicture(video); // is there anything to see at all?
-  if (camOwn() && track && track.readyState === 'live') {
+  if ('ImageCapture' in window && camFails < 2 && track && track.readyState === 'live') {
     try {
       const ic = new ImageCapture(track), px = video.videoWidth * video.videoHeight;
       let size = null;
@@ -4619,7 +4613,7 @@ async function camStill(stream, video, mirror = false) {
       } catch (e) {}
       if (!size || size.imageWidth * size.imageHeight >= px) {
         const blob = await Promise.race([ic.takePhoto(size || undefined).catch(() => ic.takePhoto()), sleep(6000).then(() => null)]);
-        if (blob && blob.size && !(seen && await camEmpty(blob))) { const out = mirror ? await camMirrorTag(blob) : blob; camFails = 0; return out; }
+        if (blob && blob.size && !(seen && await camEmpty(blob))) { camFails = 0; return blob; }
       }
     } catch (e) { /* this camera can't: use the video frame */ }
     camFails++;
@@ -4631,9 +4625,7 @@ async function camStill(stream, video, mirror = false) {
       if (n) await sleep(150);
       const k = n < 2 ? Math.min(1, Math.sqrt(CAM_PX / (video.videoWidth * video.videoHeight))) : Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
       c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
-      const g = c.getContext('2d');
-      if (mirror) g.setTransform(-1, 0, 0, 1, c.width, 0);
-      g.drawImage(video, 0, 0, c.width, c.height);
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
       if (seen && !camPicture(c)) continue;
       const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
       if (blob && blob.size) return blob;
@@ -4651,50 +4643,18 @@ function camPicture(src) {
     return Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) > 6;
   } catch (e) { return false; }
 }
-// What a JPEG says about itself, read from its start: { head, w, h, at }. at: where its "which way
-// up" tag is (0: it has none), le: how that number is written.
-async function camJpeg(blob) {
-  const head = new Uint8Array(await blob.slice(0, 262144).arrayBuffer()), v = new DataView(head.buffer), o = { head, w: 0, h: 0, at: 0, le: false };
-  if (head.length < 4 || v.getUint16(0) !== 0xFFD8) return null;
-  for (let p = 2; p + 10 <= head.length && head[p] === 0xFF && head[p + 1] !== 0xDA; p += 2 + v.getUint16(p + 2)) {
-    const m = head[p + 1];
-    if (m >= 0xC0 && m <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(m)) { o.h = v.getUint16(p + 5); o.w = v.getUint16(p + 7); break; }
-    if (m !== 0xE1 || o.at || p + 18 > head.length || v.getUint32(p + 4) !== 0x45786966) continue; // "Exif"
-    const t = p + 10, le = v.getUint16(t) === 0x4949, d = t + v.getUint32(t + 4, le);
-    if (d + 2 > head.length) continue;
-    for (let i = 0, n = v.getUint16(d, le); i < n && d + 14 + i * 12 <= head.length; i++) {
-      if (v.getUint16(d + 2 + i * 12, le) === 0x0112) { o.at = d + 10 + i * 12; o.le = le; break; }
-    }
-  }
-  return o;
-}
-// An empty picture packs down to about 0.006 bytes a pixel, whatever its quality; real photos have
-// grain and take more, even at night
+// An empty JPEG packs down to about 0.006 bytes a pixel, whatever its quality; real photos have grain
+// and take more, even at night. Its size in pixels is read from the start of the file.
 async function camEmpty(blob) {
-  const j = await camJpeg(blob).catch(() => null);
-  return !!(j && j.w && blob.size / (j.w * j.h) < 0.0075);
-}
-// Too big to show as well: more than we asked the camera for
-const camHuge = async f => { const j = f.type.startsWith('image') && await camJpeg(f).catch(() => null); return !!(j && j.w * j.h > 1.3 * CAM_PX); };
-const camReady = () => el('p', 'cam-note cam-big', 'Your photo is ready to send, at full size.');
-// Mirror a photo left to right without touching the picture: photo apps and browsers follow the tag
-async function camMirrorTag(blob) {
-  const j = await camJpeg(blob);
-  if (!j) throw new Error('not a JPEG');
-  if (j.at) {
-    const v = new DataView(j.head.buffer);
-    v.setUint16(j.at, [2, 2, 1, 4, 3, 6, 5, 8, 7][v.getUint16(j.at, j.le)] || 2, j.le); // each way up, mirrored
-    return new Blob([j.head, blob.slice(j.head.length)], { type: 'image/jpeg' });
+  const v = new DataView(await blob.slice(0, 262144).arrayBuffer());
+  if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return false;
+  for (let p = 2; p + 10 <= v.byteLength && v.getUint8(p) === 0xFF && v.getUint8(p + 1) !== 0xDA; p += 2 + v.getUint16(p + 2)) {
+    const m = v.getUint8(p + 1);
+    if (m >= 0xC0 && m <= 0xCF && ![0xC4, 0xC8, 0xCC].includes(m)) return blob.size / (v.getUint16(p + 5) * v.getUint16(p + 7)) < 0.0075;
   }
-  const tag = new Uint8Array([0xFF, 0xE1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4D, 0x4D, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0]);
-  return new Blob([j.head.subarray(0, 2), tag, blob.slice(2)], { type: 'image/jpeg' });
+  return false;
 }
-// If the phone closed Drop while its camera was on, it was too much for this phone: for a month the
-// camera then works the light way (smaller, from the video). Going away normally clears the note.
-const camNote = on => { if (on) setPref('camOn', Date.now()); else if (pref('camOn', 0)) setPref('camOn', 0); };
-if (pref('camOn', 0)) { setPref('camLight', Date.now()); setPref('camOn', 0); }
-const camLight = () => Date.now() - pref('camLight', 0) < 30 * 864e5;
-const camStamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`; };
+for (const k of ['cam4k', 'camOn', 'camLight']) { try { localStorage.removeItem('drop-' + k); } catch (e) {} } // left by Drop's old camera
 
 // ---- Document scanner, live: the page's edges drawn as you aim, the photo taken by itself once the
 // page holds still (or with the shutter), page after page. A page whose edges are clear is kept
@@ -4722,7 +4682,7 @@ async function s2LiveStart() {
   s2LiveSay(''); s2LiveBar(); $('s2Hint').textContent = 'Starting the camera\u2026';
   let stream;
   // iPhone has no separate photo mode for web pages, so there the video itself must be as big as it gets
-  const big = !('ImageCapture' in window) && !camLight();
+  const big = !('ImageCapture' in window);
   try { stream = await camOpen({ w: big ? 4096 : 1920, h: big ? 3072 : 1440 }); }
   catch (e) { if (live === me2) { live = null; s2LiveSay(camWhy(e)); $('s2Hint').textContent = ''; } return; }
   if (live !== me2) { camStop(stream); return; } // closed while the camera was starting
@@ -4824,176 +4784,12 @@ $('s2Corners').addEventListener('click', async () => {
 });
 s2dlg.addEventListener('close', s2LiveStop);
 
-// ---- Drop's camera: a photo or a video, sent as soon as it's taken. For speed: the phone's own
-// camera app does more to a photo (night mode, HDR), and says so in the hint.
-const dcDlg = $('dropCam');
-let dc = null; // { to, mode, facing, stream, rec, file, url, turn } while open
-const dcCtl = camControls({ stage: $('dcStage'), torch: $('dcTorch'), zoom: $('dcZoom') });
-function openDropCam(to = null) { // to: who gets it (as in the Send sheet), or null to ask afterwards
-  dc = { to, mode: 'photo', facing: 'environment', stream: null, rec: null, file: null, url: null, turn: 0 };
-  if (dcDlg.showModal) dcDlg.showModal(); else dcDlg.setAttribute('open', '');
-  dcStart();
-}
-function dcSay(text) { $('dcMsg').hidden = !text; $('dcText').textContent = text || ''; }
-function dcStop() { // the camera and microphone, fully off
-  if (!dc) return;
-  dc.turn++;
-  if (dc.rec && dc.rec.state !== 'inactive') { try { dc.rec.stop(); } catch (e) {} } // what was recorded is kept (dcRecord's onstop)
-  camStop(dc.stream); dc.stream = null;
-  dcCtl.use(null); $('dcVideo').srcObject = null;
-}
-async function dcStart() {
-  if (!dc) return;
-  dcStop();
-  const D = dc, turn = ++D.turn, video = D.mode === 'video', uhd = video && pref('cam4k', false);
-  dcSay(''); dcBar();
-  if (!camOk()) { dcSay('This browser can\u2019t use the camera here. Send a photo from your gallery instead.'); return; }
-  const big = !video && !('ImageCapture' in window) && !camLight();
-  const want = { facing: D.facing, w: video ? (uhd ? 3840 : 1920) : big ? 4096 : 1920, h: video ? (uhd ? 2160 : 1080) : big ? 3072 : 1440 };
-  let stream, mute = false;
-  try {
-    try { stream = await camOpen({ ...want, audio: video }); }
-    catch (e) { if (!video) throw e; stream = await camOpen(want); mute = true; } // no microphone: a video without sound
-  } catch (e) { if (dc === D && D.turn === turn) dcSay(camWhy(e)); return; }
-  if (dc !== D || D.turn !== turn) { camStop(stream); return; } // closed or switched meanwhile
-  D.stream = stream; D.mute = mute; camNote(true);
-  const s = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
-  const v = $('dcVideo'); v.classList.toggle('mirror', (s.facingMode || D.facing) === 'user'); // like a mirror while you aim, and photos are saved that way (dcPhoto)
-  v.srcObject = stream; try { await v.play(); } catch (e) {}
-  if (dc !== D || D.turn !== turn) return;
-  dcCtl.use(stream); dcBar();
-}
-function dcBar() {
-  if (!dc) return;
-  const video = dc.mode === 'video', rec = !!dc.rec, done = !!dc.file;
-  dcDlg.classList.toggle('is-video', video); dcDlg.classList.toggle('is-rec', rec);
-  $('dcShootBar').hidden = done; $('dcDoneBar').hidden = !done;
-  $('dcStage').hidden = done; $('dcPreview').hidden = !done;
-  $('dcTools').hidden = done || rec;
-  document.querySelectorAll('#dcModes button').forEach(b => { b.classList.toggle('on', b.dataset.mode === dc.mode); b.disabled = rec; });
-  $('dcShutter').setAttribute('aria-label', rec ? 'Stop recording' : video ? 'Start recording' : 'Take a photo');
-  $('dcShutter').disabled = !dc.stream || !!dc.busy;
-  $('dcFlip').disabled = rec; $('dcPhone').hidden = rec || !(isIOS || isAndroid) || / DropApp\//.test(navigator.userAgent); // (the Drop app's own picker can't open the camera)
-  $('dc4k').hidden = !video; $('dc4k').textContent = pref('cam4k', false) ? '4K' : 'HD';
-  $('dcTitle').textContent = done ? (dc.file.type.startsWith('video') ? 'Your video' : 'Your photo') : 'Camera';
-  $('dcSub').textContent = done ? `${dc.file.size ? fmtSize(dc.file.size) : ''}${dc.note ? ' \u00b7 ' + dc.note : ''}`
-    : dc.to && dc.to !== LINK && friends[dc.to] ? `Goes to ${nameOf(friends[dc.to])}` : dc.to === LINK ? 'Goes in a one-time link' : 'Take it, then pick who gets it';
-  $('dcHint').textContent = video && dc.stream && dc.mute ? 'No sound: allow the microphone for this site to record it.'
-    : 'Made for speed. Your phone\u2019s own camera app usually takes better-looking photos.';
-}
-function dcTake(blob, name, note = '', shot = null) { // show what was taken (shot: a small picture of it, if it's too big to show)
-  dcStop(); // the camera's memory first
-  setTimeout(() => { if (dc && dc.file) camNote(false); }, 4000); // shown, and still here
-  dc.file = new File([blob], name, { type: blob.type }); dc.url = URL.createObjectURL(dc.file); dc.note = note;
-  const box = $('dcPreview'); box.textContent = '';
-  if (shot) { box.append(shot); dcBar(); return; }
-  const m = el(blob.type.startsWith('video') ? 'video' : 'img');
-  if (m.tagName === 'VIDEO') { m.controls = true; m.playsInline = true; m.preload = 'metadata'; } else m.alt = 'The photo you took';
-  m.src = dc.url + (m.tagName === 'VIDEO' ? '#t=0.05' : ''); box.append(m); // (a video shows its first picture, not black)
-  dcBar();
-}
-function dcDrop() { if (dc && dc.url) URL.revokeObjectURL(dc.url); if (dc) { dc.file = dc.url = null; dc.note = ''; }
-  for (const m of $('dcPreview').children) { if (m.tagName === 'CANVAS') m.width = m.height = 0; else m.removeAttribute('src'); } // give its memory back now
-  $('dcPreview').textContent = ''; }
-async function dcPhoto() {
-  const D = dc, turn = D.turn; D.busy = true; dcBar(); tap();
-  const f = $('dcFlash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
-  try {
-    const v = $('dcVideo'), mirror = v.classList.contains('mirror');
-    const blob = await camStill(D.stream, v, mirror); // a selfie comes out as you saw it
-    let shot = null;
-    if (await camHuge(blob) && v.videoWidth) { // show the video's picture of it instead
-      const k = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
-      shot = document.createElement('canvas'); shot.width = Math.round(v.videoWidth * k); shot.height = Math.round(v.videoHeight * k);
-      const g = shot.getContext('2d'); if (mirror) g.setTransform(-1, 0, 0, 1, shot.width, 0); g.drawImage(v, 0, 0, shot.width, shot.height);
-    }
-    D.busy = false;
-    if (dc !== D || D.turn !== turn) return;
-    dcTake(blob, `Photo ${camStamp()}.${blob.type === 'image/png' ? 'png' : 'jpg'}`, '', shot);
-  } catch (e) { if (dc === D) toast('Couldn\u2019t take that photo. Try again.'); }
-  finally { D.busy = false; if (dc === D) dcBar(); }
-}
-// The best kind of video this browser can record: MP4 first, because every phone plays it
-const DC_TYPES = ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4',
-  'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-function dcRecord() {
-  if (!('MediaRecorder' in window)) { toast('This browser can\u2019t record video. Use your phone\u2019s camera app.'); return; }
-  const D = dc, v = $('dcVideo'), px = v.videoWidth * v.videoHeight, bits = px > 3e6 ? 50e6 : px > 1e6 ? 20e6 : 8e6;
-  const type = DC_TYPES.find(t => { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } });
-  let rec;
-  try { rec = new MediaRecorder(D.stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: bits, audioBitsPerSecond: 192e3 }); }
-  catch (e) { try { rec = new MediaRecorder(D.stream); } catch (e2) { toast('This browser can\u2019t record video. Use your phone\u2019s camera app.'); return; } }
-  const parts = [], note = D.mute ? 'no sound' : '';
-  rec.ondataavailable = e => { if (e.data && e.data.size) parts.push(e.data); };
-  rec.onstop = () => {
-    clearInterval(D.clock); D.rec = null; $('dcTime').hidden = true;
-    if (dc !== D) return; // closed: thrown away
-    const mime = (rec.mimeType || type || 'video/mp4').split(';')[0], blob = new Blob(parts, { type: mime });
-    if (!blob.size) { dcBar(); toast('Couldn\u2019t record that. Try again.'); if (!D.stream && !document.hidden) dcStart(); return; }
-    dcTake(blob, `Video ${camStamp()}.${mime.includes('webm') ? 'webm' : 'mp4'}`, note);
-  };
-  try { rec.start(1000); } catch (e) { toast('Couldn\u2019t start recording. Try again.'); return; }
-  D.rec = rec; tap();
-  const t0 = Date.now(), show = () => { const s = Math.floor((Date.now() - t0) / 1000); $('dcTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-  $('dcTime').hidden = false; show(); D.clock = setInterval(show, 500);
-  dcBar();
-}
-$('dcShutter').addEventListener('click', () => {
-  if (!dc || !dc.stream || dc.busy) return;
-  if (dc.rec) { if (dc.rec.state !== 'inactive') dc.rec.stop(); } else if (dc.mode === 'video') dcRecord(); else dcPhoto();
-});
-document.querySelectorAll('#dcModes button').forEach(b => b.addEventListener('click', () => { if (dc && !dc.rec && dc.mode !== b.dataset.mode) { tap(); dc.mode = b.dataset.mode; dcStart(); } }));
-$('dcFlip').addEventListener('click', () => { if (dc && !dc.rec) { tap(); dc.facing = dc.facing === 'user' ? 'environment' : 'user'; dcStart(); } });
-$('dc4k').addEventListener('click', () => { if (dc && !dc.rec) { tap(); setPref('cam4k', !pref('cam4k', false)); dcStart(); } });
-$('dcAgain').addEventListener('click', dcStart);
-// The phone's own camera app: the best photos, and it doesn't use this page's memory
-$('dcPhone').addEventListener('click', () => { if (!dc || dc.rec) return; tap(); dcStop(); camNote(false); const i = $(dc.mode === 'video' ? 'dcPhoneVideo' : 'dcPhonePhoto'); i.setAttribute('capture', dc.facing === 'user' ? 'user' : 'environment'); i.value = ''; i.click(); });
-for (const id of ['dcPhonePhoto', 'dcPhoneVideo']) {
-  $(id).addEventListener('change', async e => {
-    const f = e.target.files && e.target.files[0]; if (!f || !dc) return;
-    const big = await camHuge(f); if (dc) dcTake(f, f.name || 'Photo.jpg', '', big ? camReady() : null);
-  });
-  $(id).addEventListener('cancel', () => { if (dc && dcDlg.open && !dc.file && !dc.stream) dcStart(); });
-}
-$('dcRetake').addEventListener('click', () => { dcDrop(); dcStart(); });
-$('dcSave').addEventListener('click', async () => {
-  const f = dc && dc.file; if (!f) return;
-  if ((isIOS || isAndroid) && navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; }
-  await download(f); toast(`${f.name} saved to Downloads.`);
-});
-let dcBack = null; // what was taken, while the "Send to…" picker is up: closing the picker brings it back
-$('dcSend').addEventListener('click', () => {
-  if (!dc || !dc.file) return;
-  const { file, to, note } = dc;
-  dcDlg.close();
-  if (to) { deliver([file], to); return; }
-  dcBack = { file, note };
-  chooseFriend([file], 'camera');
-});
-async function dcReturn() {
-  const b = dcBack; dcBack = null; if (!b) return;
-  const big = await camHuge(b.file); if (dc) return;
-  dc = { to: null, mode: b.file.type.startsWith('video') ? 'video' : 'photo', facing: 'environment', stream: null, rec: null, file: null, url: null, turn: 0 };
-  if (dcDlg.showModal) dcDlg.showModal(); else dcDlg.setAttribute('open', '');
-  dcTake(b.file, b.file.name, b.note, big ? camReady() : null);
-}
-$('pickFriendClose').addEventListener('click', dcReturn);
-$('pickFriendSheet').addEventListener('cancel', () => setTimeout(dcReturn));
-$('pickFriendSheet').addEventListener('close', () => setTimeout(() => { dcBack = null; }, 50));
-const dcLeave = () => !(dc && (dc.file || dc.rec)) || confirm('Throw this away?');
-$('dcClose').addEventListener('click', () => { if (dcLeave()) dcDlg.close(); });
-dcDlg.addEventListener('cancel', e => { if (!dcLeave()) e.preventDefault(); });
-dcDlg.addEventListener('close', () => { const D = dc; if (!D) return; clearInterval(D.clock); dcStop(); camNote(false); dcDrop(); $('dcTime').hidden = true; dc = null; });
-$('heroCam').addEventListener('click', () => { tap(); openDropCam(null); });
-$('pickCamBtn').addEventListener('click', () => { const to = pickFor; if (sendSheet.open) sendSheet.close(); openDropCam(to); });
-
 // Out of sight, every camera goes off; back again, the view you were in starts up where it was
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { s2LiveStop(); dcStop(); camNote(false); return; }
+  if (document.hidden) { s2LiveStop(); return; }
   if (s2 && s2dlg.open && s2.mode === 'live' && !live && $('s2LiveMsg').hidden) s2LiveStart();
-  if (dc && dcDlg.open && !dc.file && !dc.rec && !dc.stream) dcStart();
 });
-window.addEventListener('pagehide', () => { s2LiveStop(); dcStop(); camNote(false); stopScanner(); });
+window.addEventListener('pagehide', () => { s2LiveStop(); stopScanner(); });
 
 // ---- Locking a PDF: the PDF standard's own AES-256 encryption (PDF 2.0, security handler V5/R6),
 // which every current reader (Acrobat, Preview, Chrome, phones' viewers) asks a password for.

@@ -90,10 +90,6 @@
             <span class="ha-ic"><i class="ic" data-ic="scan"></i></span>
             <span class="ha-t"><b>Scan &amp; share</b><small>Pages to PDF</small></span>
           </button>
-          <button class="hero-act hero-cam" id="heroCam" type="button" title="Take a photo or video with Drop’s camera and send it.">
-            <span class="ha-ic"><i class="ic" data-ic="camera"></i></span>
-            <span class="ha-t"><b>Take a photo or video</b><small>And send it right away</small></span>
-          </button>
         </div>
       </div>
 
@@ -245,7 +241,6 @@
   </div>
   <div class="list plain">
     <button class="lrow" id="pickMediaBtn" type="button"><span class="round accent"><i class="ic" data-ic="image"></i></span><span class="row-text"><b>Photos and videos</b><small>The originals, never converted</small></span></button>
-    <button class="lrow" id="pickCamBtn" type="button"><span class="round"><i class="ic" data-ic="camera"></i></span><span class="row-text"><b>Take a photo or video</b><small>With Drop’s camera, sent right away</small></span></button>
     <button class="lrow" id="pickFilesBtn" type="button"><span class="round"><i class="ic" data-ic="file"></i></span><span class="row-text"><b>Files and documents</b><small>PDFs, zips, anything</small></span></button>
     <button class="lrow" id="pickEditBtn" type="button"><span class="round"><i class="ic" data-ic="pen"></i></span><span class="row-text"><b>Edit a photo first</b><small>Crop, turn, draw on it or blur a part</small></span></button>
     <button class="lrow" id="pickScanBtn" type="button"><span class="round"><i class="ic" data-ic="scan"></i></span><span class="row-text"><b>Scan a document</b><small>Pages from the camera, straightened into one PDF</small></span></button>
@@ -337,45 +332,6 @@
       <button class="btn quiet" id="s2Corners" type="button" aria-label="Change this page’s corners" title="Change this page’s corners"><i class="ic" data-ic="crop"></i></button>
       <button class="btn quiet" id="s2Save" type="button">Save</button>
       <button class="btn" id="s2Send" type="button">Send</button>
-    </div>
-  </div>
-</dialog>
-<!-- Drop's camera: a photo or a video, then straight to someone -->
-<dialog class="scanner2 dropcam" id="dropCam" aria-labelledby="dcTitle">
-  <div class="s2-top">
-    <button class="iconbtn v-btn" id="dcClose" type="button" aria-label="Close"><i class="ic" data-ic="back"></i></button>
-    <div class="v-title"><b id="dcTitle">Camera</b><small id="dcSub"></small></div>
-    <span class="cam-top" id="dcTools">
-      <button class="cam-pill" id="dc4k" type="button" title="Video quality: HD or 4K" hidden>HD</button>
-      <button class="iconbtn v-btn cam-torch" id="dcTorch" type="button" aria-label="Light" aria-pressed="false" hidden><i class="ic" data-ic="torch"></i></button>
-    </span>
-  </div>
-  <div class="cam-body">
-    <div class="s2-stage cam-stage" id="dcStage">
-      <video id="dcVideo" playsinline muted autoplay></video><div class="cam-flash" id="dcFlash"></div>
-      <span class="cam-time" id="dcTime" hidden>0:00</span>
-      <div class="cam-msg" id="dcMsg" hidden><p id="dcText"></p><button class="btn" id="dcAgain" type="button">Try again</button></div>
-    </div>
-    <div class="cam-preview" id="dcPreview" hidden></div>
-  </div>
-  <div class="s2-bar">
-    <div class="cam-live" id="dcShootBar">
-      <div class="cam-zoom" id="dcZoom" role="group" aria-label="Zoom" hidden></div>
-      <div class="cam-row">
-        <div class="s2-looks" id="dcModes" role="group" aria-label="Photo or video">
-          <button type="button" data-mode="photo">Photo</button><button type="button" data-mode="video">Video</button>
-        </div>
-        <button class="cam-shutter" id="dcShutter" type="button" aria-label="Take a photo"></button>
-        <span><button class="iconbtn v-btn" id="dcFlip" type="button" aria-label="Switch between front and back camera"><i class="ic" data-ic="refresh"></i></button></span>
-      </div>
-      <p class="cam-note" id="dcHint"></p>
-      <button class="cam-pill" id="dcPhone" type="button" hidden>Use the phone’s camera</button>
-      <input type="file" id="dcPhonePhoto" accept="image/*" capture="environment" hidden><input type="file" id="dcPhoneVideo" accept="video/*" capture="environment" hidden>
-    </div>
-    <div class="s2-btns" id="dcDoneBar" hidden>
-      <button class="btn quiet" id="dcRetake" type="button">Retake</button>
-      <button class="btn quiet" id="dcSave" type="button">Save</button>
-      <button class="btn" id="dcSend" type="button">Send</button>
     </div>
   </div>
 </dialog>
