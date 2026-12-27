@@ -553,7 +553,9 @@ a safety code.
 - Send a reaction back: ❤️ 👍 😂 🙏 🔥
 
 ### 9.5 Share my location
-- Only the person sharing can start it. It lasts 15 minutes, 1 hour or 8 hours.
+- Only the person sharing can start it. It lasts 15 minutes, 1 hour, 8 hours, or until they stop it.
+- **Until I stop** is sent as an 8-hour share that every message renews. If a phone goes quiet without saying goodbye,
+  the friend keeps its last position for 7 days.
 - A position is sent after a meaningful move, no more often than every 3 seconds and at least every 20 seconds.
 - It is encrypted for that one friend, who can follow it on a live map in Drop.
 - Map pictures come from OpenStreetMap, only while the live map is open. It sees the area being viewed, not who is
@@ -808,7 +810,7 @@ complaints.
 | Friend link | 1 use, 24 hours |
 | Friend code on screen | 10 minutes |
 | Everyone nearby | 100 people, 10 asked at a time, 3 sending |
-| Shared location | 8 hours at most |
+| Shared location | 8 hours at most, or until stopped |
 | History | 300 entries |
 | Bell | 60 entries, 30 days |
 | Logins listed | 50 |
@@ -911,7 +913,8 @@ complaints.
 | 26 Dec | `a026351` | Live map for shared location |
 | 26 Dec | `3ab1930` | Cache version v36 |
 | 26 Dec | `aa6c47e` | Selfies saved as previewed, this book added, v37 |
-| 26 Dec | (this one) | Drop's camera removed, v43 |
+| 26 Dec | `a1a6cb8` | Drop's camera removed, v43 |
+| 27 Dec | (this one) | Share location until stopped, v44, Android app 3 |
 
 ---
 

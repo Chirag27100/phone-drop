@@ -55,7 +55,7 @@ public final class LinkActivity extends Activity {
     long min = Math.max(1, Math.round((until - System.currentTimeMillis()) / 60000.0));
     String time = min >= 90 ? Math.round(min / 60.0) + " hours" : min + (min == 1 ? " minute" : " minutes");
     dialog = new AlertDialog.Builder(this).setTitle("Share your live location?")
-      .setMessage("A page asked to show " + who + " where you are for " + time + ", even with Drop closed.\n\nOnly say yes if you just tapped this in Drop yourself.")
+      .setMessage("A page asked to show " + who + " where you are " + (until >= Share.EVER ? "until you stop it" : "for " + time) + ", even with Drop closed.\n\nOnly say yes if you just tapped this in Drop yourself.")
       .setPositiveButton("Share", (x, w) -> permit()).setNegativeButton("Don\u2019t share", (x, w) -> refused()).setOnCancelListener(x -> refused()).show();
   }
 

@@ -10,12 +10,16 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 
-/** One friend we're sharing with, until a set time. `key` can only be used to tell them where we are. */
+/** One friend we're sharing with, until a set time or (ever) until it's stopped. `key` can only be used to tell them where we are. */
 final class Share {
-  static final long MAX = 8 * 3600_000L;
+  static final long MAX = 8 * 3600_000L, EVER = 4102444800000L; // EVER: the end time of a share that goes on until stopped (the year 2100)
   final String sid, me, to, name; final byte[] key; final long until;
   // the last position they were sent
   double lat, lon; float acc; long sentAt, noteAt; boolean sent;
+
+  boolean ever() { return until >= EVER; }
+  /** What the friend is told: with "until stopped", each message renews it for 8 hours (see LOC in web/drop.js) */
+  long tell() { return ever() ? System.currentTimeMillis() + MAX : until; }
 
   Share(String sid, String me, String to, String name, byte[] key, long until) {
     this.sid = sid; this.me = me; this.to = to; this.name = name; this.key = key; this.until = until;
@@ -28,13 +32,14 @@ final class Share {
     byte[] key;
     try { key = Base64.getUrlDecoder().decode(o.optString("key")); } catch (IllegalArgumentException e) { return null; }
     if (!sid.matches("[A-Za-z0-9_-]{6,24}") || !to.matches("[A-Za-z0-9_-]{16}") || !me.matches("[A-Za-z0-9_-]{16}") || key.length != 32) return null;
-    if (until <= now || until > now + MAX + 60_000) return null;
+    if (o.optBoolean("ever")) until = EVER;
+    else if (until <= now || until > now + MAX + 60_000) return null;
     if (name.isEmpty()) name = "a friend";
     return new Share(sid, me, to, name.length() > 40 ? name.substring(0, 40) : name, key, until);
   }
 
   JSONObject json() throws JSONException {
-    return new JSONObject().put("sid", sid).put("me", me).put("to", to).put("name", name).put("until", until)
+    return new JSONObject().put("sid", sid).put("me", me).put("to", to).put("name", name).put("until", until).put("ever", ever())
       .put("key", Base64.getUrlEncoder().withoutPadding().encodeToString(key));
   }
 

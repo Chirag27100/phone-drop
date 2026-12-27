@@ -23,7 +23,7 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
 - **Bell (top right):** what happened lately (files, asks, reactions, friend requests), kept on this device only. Slide one
   off to delete it.
 - **Fastest when together:** Personal Hotspot on one phone, the other joins it (no mobile data used).
-- **Share my location:** swipe a friend (or open them), *Share my location*, and pick 15 minutes, 1 hour or 8 hours.
+- **Share my location:** swipe a friend (or open them), *Share my location*, and pick 15 minutes, 1 hour, 8 hours or *Until I stop*.
   Only that friend sees it (a live map that follows you, from a card on their Home), encrypted, until the time runs out or you tap Stop
   in the bar at the top. A web page can only send it while Drop is open on screen: when you leave, they see your last
   known location marked as paused. If their Drop is closed, the latest position waits in your encrypted mailbox note,

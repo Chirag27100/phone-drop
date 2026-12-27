@@ -94,6 +94,23 @@ t('viewer: live messages, older ones ignored, hide kept for the same share', () 
   assert.equal(LOC.merge(s, null, 0, now + 2 * MIN), null);
 });
 
+t('until I stop: every message renews it, and old Drops accept it too', () => {
+  const H = 60 * MIN, s = { sid: 'abcdefgh', until: LOC.EVER }, fix = { lat: 1, lon: 2, acc: 5, at: now };
+  const m = LOC.payload(s, fix, false, now); assert.equal(m.ever, true); assert.equal(m.until, now + 8 * H);
+  assert.equal(LOC.payload(s, fix, false, now + 90 * 24 * H).until, now + (90 * 24 + 8) * H); // three months later
+  const { ever, ...old } = m; assert.ok(LOC.clean(old, now)); // what a Drop from before reads
+  const c = LOC.merge(null, LOC.clean(m, now), now, now);
+  assert.equal(c.ever, true); assert.equal(LOC.theirs(c, now), 'until they stop it');
+  assert.ok(LOC.merge(c, null, 0, now + 6 * 24 * H));             // quiet for days: the last place is still there
+  assert.equal(LOC.merge(c, null, 0, now + 8 * 24 * H), null);    // but not for good, if their phone never said goodbye
+  assert.ok(LOC.fromNote(null, m, now, now + 5 * 24 * H));        // found in the mailbox days later
+  assert.equal(LOC.fromNote(null, m, now, now + 8 * 24 * H), null);
+  assert.equal(LOC.fromNote(c, null, now + 1e3, now + 1e3), null); assert.equal(LOC.stopped(c, 'abcdefgh'), null); // Stop always wins
+  assert.equal(LOC.clean({ ...m, until: now + 9 * H }, now), null); assert.equal(LOC.clean({ ...m, until: 'x' }, now), null);
+  assert.equal(LOC.clean({ ...m, ever: 'yes', until: now - 1 }, now), null);
+  assert.equal(LOC.theirs({ until: now + H }, now), '1 h left'); assert.equal(LOC.left(LOC.EVER - now), 'until you stop it');
+});
+
 t('viewer: mailbox notes', () => {
   const loc = { sid: 'abcdefgh', until: now + MIN, lat: 1, lon: 2, acc: 5, at: now };
   const s = LOC.fromNote(null, loc, now, now);

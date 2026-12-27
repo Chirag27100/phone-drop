@@ -638,6 +638,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 #friendLoc.danger { color:var(--bad); }
 .loc-durs { grid-template-columns:repeat(3, 1fr); margin-top:6px; }
 .loc-durs .btn { padding:0 8px; }
+#locEver { grid-column:1 / -1; } #locEver[hidden] { display:none; }
 
 /* ---------------------------------------------------------------- camera (live scanner, code scanner) */
 .cam-stage[hidden], .cam-msg[hidden], .cam-live[hidden], .cam-zoom[hidden], .cam-pill[hidden], .cam-torch[hidden], .cam-top[hidden],

@@ -107,6 +107,13 @@ try {
     await until('the goodbye', () => got.some(x => x.sid === s3.sid && x.t === 'locStop'), 20000); await until('the service to end', () => !running(), 20000);
     console.log('ok   Stop on the notification works');
 
+    const s4 = { ...share(60e3), ever: true }; view(link({ a: 'start', shares: [s4] })); shot('confirm-ever'); await tap('Share'); // until stopped: goes on past the time in the link
+    await until('positions', () => got.some(x => x.sid === s4.sid && x.t === 'loc'), 25000); adb('shell', 'input keyevent KEYCODE_HOME'); await W(75000);
+    const e = got.filter(x => x.sid === s4.sid && x.t === 'loc'); assert.ok(e.at(-1).rx > s4.until + 5000, 'still going'); assert.ok(e.every(x => x.ever === true && Math.abs(x.until - x.rx - 8 * 3600e3) < 60e3), 'each one renews it');
+    assert.ok(notes.some(n => n.loc && n.loc.sid === s4.sid && n.loc.ever === true)); adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await W(2000); shot('notification-ever'); await tap('Stop sharing');
+    await until('the goodbye', () => got.some(x => x.sid === s4.sid && x.t === 'locStop'), 20000); await until('the service to end', () => !running(), 20000);
+    console.log('ok   until I stop: goes on by itself, and Stop ends it');
+
     // ---- the real page inside the app, handing a share over and stopping it
     adb('shell', 'input keyevent KEYCODE_HOME'); await W(1000); adb('shell', 'am', 'start', '-n', APP + '/.MainActivity');
     await W(5000); adb('forward', 'tcp:9333', 'localabstract:webview_devtools_remote_' + adb('shell', 'pidof', APP).trim());

@@ -149,7 +149,8 @@ public final class ShareService extends Service implements LocationListener {
   }
 
   private JSONObject where(Share s) throws JSONException {
-    JSONObject o = new JSONObject().put("sid", s.sid).put("until", s.until);
+    JSONObject o = new JSONObject().put("sid", s.sid).put("until", s.tell());
+    if (s.ever()) o.put("ever", true);
     if (fix != null) o.put("lat", Math.round(fix.getLatitude() * 1e6) / 1e6).put("lon", Math.round(fix.getLongitude() * 1e6) / 1e6)
       .put("acc", Math.round(Math.min(fix.getAccuracy(), 1e5f))).put("at", at(fix));
     return o;
@@ -231,7 +232,7 @@ public final class ShareService extends Service implements LocationListener {
     PendingIntent stop = PendingIntent.getActivity(this, 2, new Intent(this, StopActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), f);
     Notification.Builder b = new Notification.Builder(this, "share").setSmallIcon(R.drawable.pin).setOngoing(true).setOnlyAlertOnce(true)
       .setContentTitle(n == 0 ? "Sharing your location" : who + " can see your location")
-      .setContentText(n == 0 ? "" : "Until " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(until)) + ", even with Drop closed")
+      .setContentText(n == 0 ? "" : "Until " + (until >= Share.EVER ? "you stop it" : DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(until))) + ", even with Drop closed")
       .setCategory(Notification.CATEGORY_SERVICE).setContentIntent(open)
       .addAction(new Notification.Action.Builder(Icon.createWithResource(this, R.drawable.pin), "Stop sharing", stop).build());
     if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);

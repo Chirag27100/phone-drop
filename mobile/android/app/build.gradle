@@ -3,7 +3,7 @@ plugins { id 'com.android.application' version '8.13.0' }
 // The site this app belongs to. Tests point it at a local stand-in: -Psite=http://localhost:8772
 // The app's own version. A new Drop.apk that people should install: raise it here, and in web/android.json
 // once that Drop.apk is out (releases/latest). Changes to web/ alone reach the app by themselves.
-def appVersion = 2
+def appVersion = 3
 def site = project.findProperty('site') ?: 'https://drop.houseofchirag.com'
 
 android {
