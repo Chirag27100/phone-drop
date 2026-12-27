@@ -924,7 +924,9 @@ complaints.
 | 26 Dec | `a1a6cb8` | Drop's camera removed, v43 |
 | 27 Dec | `6318cf1` | Share location until stopped, v44, Android app 3 |
 | 27 Dec | `02d9e6c` | Android app 3 offered in the apps |
-| 27 Dec | (this one) | Notifications match the new features, What's new, v45, Android app 4 |
+| 27 Dec | `6fd72d9` | Notifications match the new features, What's new, v45, Android app 4 |
+| 27 Dec | `fa913a5` | Android app 4 offered in the apps |
+| 27 Dec | (this one) | A slim location bar with a Stop for each friend; the header stays clear of the clock, v46 |
 
 ---
 

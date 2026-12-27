@@ -29,9 +29,8 @@
   </div>
   <!-- Share my location: always on screen while this phone shares it -->
   <div class="loc-banner" id="locBanner" role="status" hidden>
-    <span class="round"><i class="ic" data-ic="pin"></i></span>
-    <span class="row-text"><b id="locBannerWho"></b><small id="locBannerSub"></small></span>
-    <button class="btn small" id="locBannerStop" type="button">Stop</button>
+    <button class="lb-main" id="locBannerMore" type="button"><i class="ic" data-ic="pin"></i><span class="lb-who" id="locBannerWho"></span><span class="lb-sub" id="locBannerSub"></span></button>
+    <button class="lb-stop" id="locBannerStop" type="button">Stop</button>
   </div>
 </header>
 
@@ -630,6 +629,17 @@
   </div>
   <p class="lm-info"><span id="lmInfo"></span> <span class="muted" id="lmLeft"></span></p>
   <a class="btn quiet lm-open" id="lmOpen" href="#" target="_blank" rel="noopener noreferrer">Open in Maps for directions</a>
+</dialog>
+
+<!-- Who can see my location now (from the bar at the top) -->
+<dialog class="sheet" id="locOnSheet" aria-labelledby="locOnTitle">
+  <div class="sheet-head">
+    <h2 id="locOnTitle">Who sees your location</h2>
+    <button class="iconbtn" id="locOnClose" aria-label="Close">×</button>
+  </div>
+  <div class="list plain" id="locOnList"></div>
+  <p class="hint" id="locOnNote"></p>
+  <div class="sheet-actions"><button class="btn quiet danger" id="locOnAll" type="button">Stop sharing with everyone</button></div>
 </dialog>
 
 <!-- Share my location with one friend, for a set time or until stopped -->

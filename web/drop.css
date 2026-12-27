@@ -55,7 +55,8 @@ button { font:inherit; color:inherit; }
 
 /* ---------------------------------------------------------------- top: big page title */
 .top { position:sticky; top:0; z-index:5; display:flex; align-items:center; justify-content:space-between; gap:12px;
-  padding:14px 20px 12px; background:color-mix(in srgb, var(--bg) 90%, transparent);
+  --pt:14px; margin-top:calc(-1 * env(safe-area-inset-top)); /* its background goes up behind the clock, so nothing slides under it */
+  padding:calc(env(safe-area-inset-top) + var(--pt)) 20px 12px; background:color-mix(in srgb, var(--bg) 90%, transparent);
   -webkit-backdrop-filter:saturate(1.4) blur(16px); backdrop-filter:saturate(1.4) blur(16px); }
 .title { font-size:30px; line-height:1.1; font-weight:700; letter-spacing:-.025em; }
 .top-right { display:flex; align-items:center; gap:10px; }
@@ -391,7 +392,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 #tab-home .bento { order:5; } .friends-head { order:6; } #friends { order:7; } #noFriends { order:8; } #swipeHint { order:9; }
 @media (min-width:760px) {
   /* tablets: the header lines up with the page under it */
-  .top { padding:22px max(18px, calc((100% - 684px) / 2)) 14px; }
+  .top { --pt:22px; padding-inline:max(18px, calc((100% - 684px) / 2)); padding-bottom:14px; }
   .wrap { max-width:720px; padding-bottom:130px; }
 }
 /* Laptops: use the screen. A rail of round buttons on the left, wide pages, two columns. */
@@ -399,7 +400,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
   /* One page width for the header and every tab, centred in the window; the rail sits just left of it.
      On smaller laptops the left edge stops where the rail needs its room. */
   :root { --page:1120px; --side:max(48px, (100vw - var(--page)) / 2); --side-l:max(128px, (100vw - var(--page)) / 2); }
-  .top { padding:26px var(--side) 18px var(--side-l); }
+  .top { --pt:26px; padding-right:var(--side); padding-bottom:18px; padding-left:var(--side-l); }
   .title { font-size:34px; }
   .wrap { max-width:none; padding:6px var(--side) 48px var(--side-l); }
   .dock { left:max(24px, calc(var(--side-l) - 104px)); top:50%; bottom:auto; transform:translateY(-50%); flex-direction:column; gap:14px; padding:12px 8px;
@@ -612,15 +613,15 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 
 /* ---------------------------------------------------------------- share my location */
 .top.loc-on { flex-wrap:wrap; }
-.loc-banner { order:3; flex:1 0 100%; display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:var(--r-md);
-  background:var(--ok-soft); box-shadow:inset 0 0 0 1.5px var(--ok); }
-.loc-banner[hidden] { display:none; }
-.loc-banner .round { width:36px; height:36px; flex:none; background:var(--ok); color:#fff; }
-.loc-banner .round .ic { width:20px; height:20px; }
-.loc-banner .row-text { flex:1; min-width:0; }
-.loc-banner b { display:block; font-size:14.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.loc-banner small { display:block; color:var(--muted); font-size:12.5px; }
-.loc-banner .btn { flex:none; background:var(--bad); color:#fff; }
+/* One slim line under the title: who, how long, Stop. Tap it for each person (locOnSheet). */
+.loc-banner { order:3; flex:1 0 100%; min-width:0; display:flex; align-items:stretch; height:44px; border-radius:999px; background:var(--ok-soft); }
+.lb-main { flex:1; min-width:0; display:flex; align-items:center; gap:8px; padding:0 0 0 14px; border:0; background:none; font-size:14px; text-align:left; cursor:pointer; }
+.lb-main .ic { width:19px; height:19px; color:var(--ok); }
+.lb-who { min-width:0; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lb-sub { flex:none; color:var(--muted); font-size:13px; white-space:nowrap; }
+.lb-stop { flex:none; padding:0 18px 0 14px; border:0; background:none; color:var(--bad); font-size:14.5px; font-weight:650; cursor:pointer; }
+.loc-banner button:active { opacity:.6; }
+.loc-banner button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:999px; }
 .loc-cards { display:grid; gap:14px; }
 .loc-cards[hidden] { display:none; }
 .loccard { display:grid; gap:10px; padding:18px; box-shadow:inset 0 0 0 1.5px var(--ok), var(--shadow); }
@@ -702,7 +703,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .notice .fy-x { margin-right:8px; }
 .bell-empty { padding:26px 12px; text-align:center; }
 @media (max-width:480px) { /* room for the bell: online is just the green dot, trouble still says so */
-  .top { gap:8px; } .top-right { gap:8px; }
+  .top { gap:8px; } .top-right { gap:8px; } .loc-banner { flex-basis:calc(100% + 4px); margin:0 -2px; }
   .status:has(.dot.on) { padding:0 11px; } .status:has(.dot.on) #relayText { display:none; }
   .title { font-size:27px; }
 }
@@ -772,3 +773,11 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .app-page ol { width:100%; margin:0 0 4px; padding:20px 22px 20px 40px; text-align:left; }
 .app-page li + li { margin-top:12px; }
 .app-page .hint { width:100%; padding:0 4px; margin:12px 0 0; text-align:left; }
+
+/* Phones: a suggestion with a button puts it under the text, which gets the full width */
+@media (max-width:480px) {
+  .fy:has(.btn) { flex-wrap:wrap; align-items:flex-start; row-gap:6px; }
+  .fy:has(.btn) .row-text { flex:1 1 0; }
+  .fy .btn { order:3; margin-left:58px; }
+  .fy:has(.btn)::after { content:""; order:2; flex-basis:100%; }
+}

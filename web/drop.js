@@ -5726,26 +5726,58 @@ function locEnd(fid, quiet = false, gone = false) {
   if (!quiet && f) toast(`Stopped sharing your location with ${nameOf(f)}.`);
   locBanner(); renderLocFriend();
 }
-// The banner at the top while sharing: who can see it, time left, Stop
+// The bar at the top while sharing: one line, who can see it and for how long. Tap it for each person.
+const locFor1 = s => (s.until >= LOC.EVER ? 'Until you stop' : LOC.left(s.until - Date.now()));
 function locBanner() {
   const b = $('locBanner');
   if (!b) return;
   const on = locShares.size > 0;
   b.hidden = !on;
   document.querySelector('.top')?.classList.toggle('loc-on', on);
+  locOnList();
   if (!on) return;
-  const names = [...locShares.keys()].map(fid => nameOf(friends[fid]));
-  const who = names.length > 2 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join(' and ');
-  const soonest = Math.min(...[...locShares.values()].map(s => s.until));
-  $('locBannerWho').textContent = `${who} can see your location`;
-  $('locBannerSub').textContent = `${LOC.left(soonest - Date.now())} · ${locHere() ? 'only while Drop is open on screen' : 'keeps going with Drop closed'}`
-    + (locHere() && !locFix ? ' · finding you…' : '');
+  const n = locShares.size, [[fid, first]] = locShares, name = nameOf(friends[fid]);
+  const say = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; }; // it's a live region: only speak up when something changed
+  say('locBannerWho', n === 1 ? `Location on for ${name}` : `Location on for ${n} friends`);
+  say('locBannerSub', locHere() && !locFix ? 'Finding you\u2026' : n === 1 ? locFor1(first) : '');
+  $('locBannerMore').setAttribute('aria-label', `${n === 1 ? name : n + ' friends'} can see your location. Show details`);
+  $('locBannerStop').setAttribute('aria-label', n === 1 ? `Stop sharing your location with ${name}` : 'Choose who to stop sharing your location with');
 }
-$('locBannerStop').addEventListener('click', () => {
+function locStopAll() {
   const n = locShares.size;
   for (const fid of [...locShares.keys()]) locEnd(fid, true);
   if (n) toast('Stopped sharing your location.');
-});
+}
+// Everyone who can see it, each with their own Stop
+let locOnSig = '';
+function locOnList() {
+  const sh = $('locOnSheet');
+  if (!sh.open) return;
+  if (!locShares.size) { sh.close(); return; }
+  const rows = [...locShares].filter(([fid]) => friends[fid]).map(([fid, s]) => [fid, nameOf(friends[fid]), locFor1(s)]);
+  $('locOnNote').textContent = locHere() ? 'Only while Drop is open on screen. When you leave, they see your last place, marked as paused.' : 'The Drop app keeps this going with Drop closed.';
+  $('locOnAll').hidden = rows.length < 2;
+  const sig = JSON.stringify(rows);
+  if (sig === locOnSig) return; // nothing new: don't rebuild under a finger
+  locOnSig = sig;
+  $('locOnList').replaceChildren(...rows.map(([fid, name, time]) => {
+    const r = el('div', 'lrow'), t = el('span', 'row-text'), b = el('button', 'btn small quiet danger', 'Stop');
+    t.append(el('b', '', name), el('small', '', time));
+    b.type = 'button'; b.setAttribute('aria-label', `Stop sharing your location with ${name}`);
+    b.addEventListener('click', () => { tap(); locEnd(fid); });
+    r.append(avatarOf(friends[fid]), t, b);
+    return r;
+  }));
+}
+function openLocOn() {
+  const sh = $('locOnSheet');
+  if (sh.showModal) { if (!sh.open) sh.showModal(); } else sh.setAttribute('open', '');
+  locOnSig = ''; locOnList();
+}
+$('locBannerMore').addEventListener('click', () => { tap(); openLocOn(); });
+$('locBannerStop').addEventListener('click', () => { if (locShares.size > 1) openLocOn(); else locStopAll(); });
+$('locOnAll').addEventListener('click', locStopAll);
+$('locOnClose').addEventListener('click', () => $('locOnSheet').close());
 // Going away: browsers stop location for hidden pages, so say "paused" with the last position
 document.addEventListener('visibilitychange', () => {
   if (!locHere()) return;
