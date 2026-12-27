@@ -1,32 +1,34 @@
-/* Drop: your people first, on Drop's violet; everything else stays quiet. Avatars are droplets (--drop).
-   --fill is the violet you press, --accent the violet for words and icons. */
+/* Drop: your people first, calm neutral surfaces, violet only on what you press (--fill, with --fill-ink on it)
+   and on words and icons (--accent). No big areas of bright colour. Avatars are droplets (--drop). */
 :root {
-  --bg:#F5F4FA; --card:#FFFFFF; --card-2:#EEECF6; --round:#EAE6F7; --line:#E3E0EE;
-  --ink:#1B1726; --muted:#676178; --faint:#A49EB5;
-  --fill:#6A35EE; --accent:#6430E6; --accent-soft:#EAE2FF; --hero:#6A35EE; --hero-ink:#FFFFFF;
+  --bg:#F4F4F6; --card:#FFFFFF; --card-2:#F1F1F4; --round:#EDEDF1; --line:#E5E5EA;
+  --ink:#111114; --muted:#67676F; --faint:#A6A6AF;
+  --fill:#7A3CFF; --fill-ink:#FFFFFF; --accent:#7A3CFF; --accent-soft:#EFE7FF;
   --ok:#0E8548; --ok-soft:#DDF3E6; --bad:#CC3339; --bad-soft:#FCE6E7; --blue:#2467D6; --blue-soft:#E0EAFF;
   --r-xl:28px; --r-lg:22px; --r-md:16px; --r-sm:12px; --drop:50% 12% 50% 50%;
   color-scheme:light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
-    --bg:#131019; --card:#1E1A27; --card-2:#2B2638; --round:#2F2940; --line:#332D42;
-    --ink:#F6F3FC; --muted:#A8A1BA; --faint:#6F6883;
-    --fill:#7443F2; --accent:#B8A0FF; --accent-soft:#33265C; --hero:#5F2FDB; --hero-ink:#FFFFFF;
-    --ok:#4BD48B; --ok-soft:#173526; --bad:#FF8085; --bad-soft:#42212A; --blue:#85B0FF; --blue-soft:#1E2D4F;
+    --bg:#0A0A0C; --card:#16161A; --card-2:#232328; --round:#222227; --line:#26262C;
+    --ink:#F5F5F7; --muted:#9A9AA3; --faint:#5C5C66;
+    --fill:#A472FF; --fill-ink:#0E0818; --accent:#A472FF; --accent-soft:#2A1F40;
+    --ok:#3DCB80; --ok-soft:#13281C; --bad:#FF6B70; --bad-soft:#331A1C; --blue:#5B9BFF; --blue-soft:#15223A;
     color-scheme:dark;
   }
 }
 :root[data-theme=dark] {
-  --bg:#131019; --card:#1E1A27; --card-2:#2B2638; --round:#2F2940; --line:#332D42;
-  --ink:#F6F3FC; --muted:#A8A1BA; --faint:#6F6883;
-  --fill:#7443F2; --accent:#B8A0FF; --accent-soft:#33265C; --hero:#5F2FDB; --hero-ink:#FFFFFF;
-  --ok:#4BD48B; --ok-soft:#173526; --bad:#FF8085; --bad-soft:#42212A; --blue:#85B0FF; --blue-soft:#1E2D4F;
+  --bg:#0A0A0C; --card:#16161A; --card-2:#232328; --round:#222227; --line:#26262C;
+  --ink:#F5F5F7; --muted:#9A9AA3; --faint:#5C5C66;
+  --fill:#A472FF; --fill-ink:#0E0818; --accent:#A472FF; --accent-soft:#2A1F40;
+  --ok:#3DCB80; --ok-soft:#13281C; --bad:#FF6B70; --bad-soft:#331A1C; --blue:#5B9BFF; --blue-soft:#15223A;
   color-scheme:dark;
 }
 
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 [hidden] { display:none !important; }
+/* fits the screen and stays there: no pinch or double-tap zoom, no sideways scrolling, no jump when a scrollbar comes */
+html { touch-action:pan-x pan-y; -webkit-text-size-adjust:100%; text-size-adjust:100%; overflow-x:hidden; scrollbar-gutter:stable; }
 html, body { margin:0; background:var(--bg); color:var(--ink);
   font:16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Inter, system-ui, sans-serif;
   -webkit-font-smoothing:antialiased; }
@@ -87,7 +89,7 @@ button.card:active, a.card:active, .q-item:active, .strip:active, .lrow:active, 
 
 /* buttons and fields */
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:50px; padding:0 22px; border:0;
-  border-radius:999px; background:var(--fill); color:#fff; font-weight:650; font-size:15.5px;
+  border-radius:999px; background:var(--fill); color:var(--fill-ink); font-weight:650; font-size:15.5px;
   cursor:pointer; white-space:nowrap; transition:transform .12s ease, opacity .12s ease; }
 .btn.quiet { background:var(--card-2); color:var(--ink); }
 .btn.small { height:40px; padding:0 16px; font-size:14px; }
@@ -102,7 +104,7 @@ button.card:active, a.card:active, .q-item:active, .strip:active, .lrow:active, 
   background:var(--card-2); color:var(--ink); outline:none; }
 .field input:focus { box-shadow:0 0 0 2px var(--accent); }
 .field.single { grid-template-columns:1fr; margin:10px 0; }
-select { height:40px; border-radius:999px; border:0; background:var(--card-2); color:var(--ink); padding:0 12px; font:inherit; font-size:14px; max-width:44%; flex:none; }
+select { height:40px; border-radius:999px; border:0; background:var(--card-2); color:var(--ink); padding:0 12px; font:inherit; font-size:16px; max-width:44%; flex:none; }
 
 /* setup */
 .setup { margin-top:10px; display:grid; gap:8px; padding:26px 22px; }
@@ -114,17 +116,16 @@ select { height:40px; border-radius:999px; border:0; background:var(--card-2); c
 .setup .big { font-size:30px; font-weight:720; letter-spacing:-.025em; line-height:1.12; text-wrap:balance; }
 .setup-mark { border-radius:18px; margin-bottom:10px; }
 
-/* ---------------------------------------------------------------- home: the hero, your people on Drop's violet */
-.hero { position:relative; overflow:hidden; padding:24px 22px 22px; border-radius:var(--r-xl); background:var(--hero); color:var(--hero-ink); }
+/* ---------------------------------------------------------------- home: the hero, the people you send to */
+.hero { position:relative; overflow:hidden; padding:24px 22px 22px; border-radius:var(--r-xl); background:var(--card); }
 .hero h2 { font-size:28px; line-height:1.12; font-weight:720; letter-spacing:-.025em; text-wrap:balance; }
-.hero > p { margin-top:8px; font-size:15px; line-height:1.45; opacity:.86; }
-.hero :focus-visible { outline-color:#fff; }
+.hero > p { margin-top:8px; font-size:15px; line-height:1.45; color:var(--muted); }
 .hero-acts { display:grid; grid-template-columns:3fr 2fr; gap:10px; margin-top:22px; }
 .hero-act { display:flex; align-items:center; justify-content:center; gap:8px; min-width:0; height:52px; padding:0 14px; border:0; border-radius:999px;
-  background:rgba(255,255,255,.17); color:#fff; font-size:15.5px; font-weight:650; white-space:nowrap; cursor:pointer; transition:transform .12s; }
+  background:var(--card-2); color:var(--ink); font-size:15.5px; font-weight:650; white-space:nowrap; cursor:pointer; transition:transform .12s; }
 #heroStart { grid-template-columns:1fr 1fr; } #heroStart[hidden], #heroActs[hidden] { display:none; }
 .hero-act .ic { width:20px; height:20px; }
-.hero-act.main { background:#fff; color:#4B1FC4; }
+.hero-act.main { background:var(--fill); color:var(--fill-ink); }
 .hero-act:active { transform:scale(.97); }
 
 /* someone asks to be your friend */
@@ -134,7 +135,7 @@ select { height:40px; border-radius:999px; border:0; background:var(--card-2); c
 
 /* needs an answer */
 .needs { display:flex; align-items:center; gap:14px; padding:16px 18px; background:var(--accent-soft); }
-.needs .round { background:var(--fill); color:#fff; }
+.needs .round { background:var(--fill); color:var(--fill-ink); }
 .row-text { flex:1; min-width:0; display:grid; gap:1px; }
 .row-text b { font-size:16px; font-weight:620; line-height:1.3; overflow-wrap:anywhere; }
 .row-text small { color:var(--muted); font-size:13.5px; line-height:1.4; }
@@ -148,10 +149,9 @@ select { height:40px; border-radius:999px; border:0; background:var(--card-2); c
   scroll-snap-align:start; transition:transform .12s; }
 .q-item .avatar { width:64px; height:64px; font-size:25px; }
 .q-item > span:last-child { max-width:72px; font-size:13px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.hero .q-item .avatar { background:#fff; color:#4B1FC4; }
-.hero .q-item .avatar.online::after { width:15px; height:15px; background:#39D98A; box-shadow:0 0 0 3px var(--hero); }
-.hero .q-item > span:last-child { color:#fff; font-weight:550; }
-.hero .q-item.add .avatar { background:rgba(255,255,255,.17); color:#fff; }
+.hero .q-item .avatar.online::after { width:15px; height:15px; box-shadow:0 0 0 3px var(--card); }
+.hero .q-item > span:last-child { color:var(--ink); font-weight:550; }
+.hero .q-item.add .avatar { background:var(--accent-soft); color:var(--accent); }
 .q-item .avatar .ic { width:27px; height:27px; }
 
 /* for you: a card with an icon, like a gentle suggestion */
@@ -209,7 +209,7 @@ div.lrow { cursor:default; }
   color:var(--ink); font-weight:650; font-size:18px; cursor:pointer; position:relative; }
 .avatar.online::after { content:""; position:absolute; right:-1px; bottom:-1px; width:12px; height:12px; border-radius:50%;
   background:var(--ok); box-shadow:0 0 0 2.5px var(--card); }
-.avatar.big { width:72px; height:72px; font-size:30px; background:var(--fill); color:#fff; cursor:default; }
+.avatar.big { width:72px; height:72px; font-size:30px; background:var(--fill); color:var(--fill-ink); cursor:default; }
 
 /* ---------------------------------------------------------------- transfers */
 .xlist { display:grid; grid-template-columns:minmax(0, 1fr); gap:14px; }
@@ -244,7 +244,7 @@ div.lrow { cursor:default; }
 .hist-sum b { color:var(--ink); font-size:24px; font-weight:700; letter-spacing:-.02em; } .hist-sum small { margin-left:4px; font-size:16px; font-weight:650; }
 .chip { height:40px; padding:0 16px; border:0; border-radius:999px; background:var(--card);
   color:var(--ink); font-size:14px; font-weight:550; cursor:pointer; }
-.chip.on { background:var(--fill); color:#fff; }
+.chip.on { background:var(--fill); color:var(--fill-ink); }
 #historyList { display:grid; gap:14px; }
 #historyList:empty { display:none; }
 .h-day { margin:8px 4px -6px; font-size:15px; font-weight:650; }
@@ -261,20 +261,20 @@ div.lrow { cursor:default; }
 
 /* ---------------------------------------------------------------- the bar: along the bottom, solid, every button named */
 .dock { position:fixed; left:0; right:0; bottom:0; z-index:10; display:grid; grid-template-columns:repeat(5, minmax(0, 84px)); justify-content:center; align-items:end;
-  padding:8px 6px calc(8px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line); }
+  padding:8px 6px max(8px, calc(env(safe-area-inset-bottom) - 4px)); background:var(--card); border-top:1px solid var(--line); }
 .dock[hidden] { display:none; }
 .dock button { position:relative; height:54px; border:0; background:none; display:grid; justify-items:center; align-content:space-between; padding:2px 0; cursor:pointer; color:var(--muted); transition:color .2s, transform .12s; }
 .dock .tab-t { font-size:12px; line-height:16px; font-weight:600; white-space:nowrap; }
 .dock .tab .ic { width:26px; height:26px; margin:3px 0; }
 .dock .tab.on { color:var(--accent); }
-.dock .avatar { width:28px; height:28px; margin:2px 0; font-size:14px; background:var(--fill); color:#fff; }
-.ds-mark { width:50px; height:50px; border-radius:var(--drop); display:grid; place-items:center; background:var(--fill); color:#fff; }
+.dock .avatar { width:28px; height:28px; margin:2px 0; font-size:14px; background:var(--fill); color:var(--fill-ink); }
+.ds-mark { width:50px; height:50px; border-radius:var(--drop); display:grid; place-items:center; background:var(--fill); color:var(--fill-ink); }
 .ds-mark .ic { width:25px; height:25px; }
 .dock-send { align-content:center; } .dock-send .tab-t { display:none; }
 .gear.attn::after { content:""; position:absolute; top:0; left:calc(50% + 9px); width:11px; height:11px; border-radius:50%; background:var(--bad); box-shadow:0 0 0 2.5px var(--card); }
 .badge { position:absolute; top:-3px; right:-3px; min-width:20px; height:20px; padding:0 5px; border-radius:10px;
-  background:var(--fill); color:#fff; font:700 11.5px/20px system-ui, sans-serif; font-style:normal; text-align:center; box-shadow:0 0 0 2.5px var(--bg); }
-.badge.ask { background:#D93A40; }
+  background:var(--fill); color:var(--fill-ink); font:700 11.5px/20px system-ui, sans-serif; font-style:normal; text-align:center; box-shadow:0 0 0 2.5px var(--bg); }
+.badge.ask { background:#D93A40; color:#fff; }
 .dock .badge { top:0; right:auto; left:calc(50% + 5px); box-shadow:0 0 0 2.5px var(--card); }
 .badge[hidden] { display:none; }
 
@@ -384,7 +384,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 }
 /* Laptops: a side bar with names, and two columns centred in the room that's left */
 @media (min-width:1000px) {
-  :root { --page:1080px; --bar:224px; --side:max(40px, calc((100vw - var(--bar) - var(--page)) / 2)); --side-l:calc(var(--bar) + var(--side)); }
+  :root { --page:1360px; --bar:224px; --side:max(40px, calc((100% - var(--bar) - var(--page)) / 2)); --side-l:calc(var(--bar) + var(--side)); }
   .top { --pt:32px; padding-right:var(--side); padding-bottom:16px; padding-left:var(--side-l); }
   .title { font-size:36px; }
   .wrap { max-width:none; padding:6px var(--side) 56px var(--side-l); }
@@ -395,7 +395,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
   .dock .tab .ic { width:23px; height:23px; margin:0; }
   .dock .tab.on { background:var(--accent-soft); }
   .dock .avatar { margin:0 0 0 -3px; }
-  .dock .dock-send { order:-1; height:56px; margin-bottom:18px; padding:0 18px; border-radius:999px; background:var(--fill); color:#fff; }
+  .dock .dock-send { order:-1; height:56px; margin-bottom:18px; padding:0 18px; border-radius:999px; background:var(--fill); color:var(--fill-ink); }
   .dock-send .tab-t { display:block; font-weight:650; }
   .ds-mark { width:auto; height:auto; background:none; } .ds-mark .ic { width:22px; height:22px; }
   #settingsBtn { margin-top:auto; }
@@ -404,7 +404,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
   .tabpanel.two { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); align-items:start; gap:24px; }
   .tabpanel.two > .col { display:grid; grid-template-columns:minmax(0, 1fr); gap:16px; align-content:start; min-width:0; }
   .hero { padding:30px 30px 28px; } .hero h2 { font-size:34px; }
-  .quick { flex-wrap:wrap; overflow:visible; margin:22px 0 0; padding:0; gap:18px 14px; }
+  .quick { display:grid; grid-template-columns:repeat(auto-fill, 68px); overflow:visible; margin:22px 0 0; padding:0; gap:18px 8px; }
   .friends-head { margin-top:0; }
 }
 .sheet .iconbtn:focus:not(:focus-visible) { outline:none; }
@@ -423,7 +423,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .v-title { display:grid; min-width:0; }
 .v-title b { font-size:15.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .v-title small { color:rgba(255,255,255,.65); font-size:12.5px; }
-.v-stage { position:relative; min-height:0; display:grid; place-items:center; margin:0 8px; touch-action:pan-y pinch-zoom; }
+.v-stage { position:relative; min-height:0; display:grid; place-items:center; margin:0 8px; touch-action:pan-y; }
 .v-stage img, .v-stage video { position:absolute; inset:0; margin:auto; max-width:100%; max-height:100%; object-fit:contain; border-radius:12px; display:block; }
 .v-cant { display:grid; justify-items:center; gap:8px; text-align:center; max-width:300px; color:rgba(255,255,255,.75); }
 .v-cant .ic { width:40px; height:40px; color:#fff; margin-bottom:6px; }
@@ -516,7 +516,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .ss-p.on .avatar { box-shadow:0 0 0 3px var(--bg), 0 0 0 5px var(--accent); }
 .ss-p.on span:last-child { color:var(--ink); font-weight:600; }
 .ss-p .ss-tick { position:absolute; top:-2px; right:2px; width:22px; height:22px; border-radius:50%; display:none; place-items:center;
-  background:var(--fill); color:#fff; box-shadow:0 0 0 2px var(--bg); }
+  background:var(--fill); color:var(--fill-ink); box-shadow:0 0 0 2px var(--bg); }
 .ss-p.on .ss-tick { display:grid; }
 .ss-p .ss-tick .ic { width:14px; height:14px; }
 .ss-two { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
@@ -533,7 +533,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .ask-card .row-text { min-width:160px; }
 .ask-card .x-actions { width:100%; }
 .ask-card.mine { background:var(--accent-soft); }
-.avatar.me { background:var(--fill); color:#fff; }
+.avatar.me { background:var(--fill); color:var(--fill-ink); }
 .avatar.grp { background:var(--card-2); color:var(--ink); }
 .avatar.grp .ic { width:24px; height:24px; }
 .group-card { display:grid; gap:10px; padding:18px 20px; }
@@ -543,7 +543,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .g-m i { width:18px; height:18px; border-radius:50%; display:grid; place-items:center; font-style:normal; font-size:11px; font-weight:700; background:var(--line); color:var(--muted); }
 .g-m.ok i { background:var(--ok); color:#fff; }
 .g-m.bad i { background:var(--bad); color:#fff; }
-.g-m.go i { background:var(--fill); color:#fff; }
+.g-m.go i { background:var(--fill); color:var(--fill-ink); }
 .groups-list .lrow { padding:12px 16px; }
 /* editor */
 .ed-stage { touch-action:none; }
@@ -651,7 +651,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .scan-btns { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; }
 .scan-btns .btn { min-width:0; }
 @media (prefers-reduced-motion:reduce) { .cam-flash.go, .cam-ring { animation-duration:.01s; } }
-@media (min-width:1800px) { :root { --page:1240px; } }
+
 
 /* ---------------------------------------------------------------- notifications (the bell) */
 .bell-btn { position:relative; width:46px; height:46px; flex:none; border:0; border-radius:50%; display:grid; place-items:center; cursor:pointer;
@@ -700,7 +700,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .many-pick .row-text { flex:1; }
 .many-tick { width:24px; height:24px; border-radius:50%; flex:none; display:grid; place-items:center; box-shadow:inset 0 0 0 2px var(--line); color:transparent; }
 .many-tick .ic { width:15px; height:15px; }
-.many-pick.on .many-tick { background:var(--fill); box-shadow:none; color:#fff; }
+.many-pick.on .many-tick { background:var(--fill); box-shadow:none; color:var(--fill-ink); }
 .many-go { width:100%; margin-top:12px; }
 
 /* ---------------------------------------------------------------- a friend's live location on the map */
@@ -750,4 +750,14 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
   .profile { gap:12px; padding:16px; } .profile .avatar.big { width:56px; height:56px; font-size:24px; }
   .lrow:has(select) { flex-wrap:wrap; } .lrow:has(select) .row-text { flex:1 1 60%; } .lrow select { flex:1 1 100%; margin-left:0; }
   .hero-act { gap:6px; padding:0 8px; font-size:14.5px; } .hero-act .ic { width:18px; height:18px; }
+}
+/* under 16 px an iPhone zooms in when you tap a box */
+input, select, textarea { font-size:max(16px, 1em) !important; }
+/* a phone held sideways: a slimmer bar and header, more room for the page */
+@media (max-height:480px) and (max-width:999px) {
+  .top { --pt:6px; padding-bottom:6px; } .title { font-size:24px; }
+  .dock { padding-top:4px; padding-bottom:max(4px, calc(env(safe-area-inset-bottom) - 8px)); }
+  .dock button { height:44px; align-content:center; } .dock .tab-t { display:none; }
+  .ds-mark { width:42px; height:42px; }
+  .wrap { padding-bottom:calc(72px + env(safe-area-inset-bottom)); }
 }

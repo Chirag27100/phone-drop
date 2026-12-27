@@ -2221,7 +2221,7 @@ function applyTheme(t) {
   if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
   else document.documentElement.removeAttribute('data-theme');
   const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.setAttribute('content', dark ? '#131019' : '#F5F4FA'); m.removeAttribute('media'); });
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.setAttribute('content', dark ? '#0A0A0C' : '#F4F4F6'); m.removeAttribute('media'); });
 }
 const themeNow = () => { try { return localStorage.getItem('drop-theme') || 'auto'; } catch (e) { return 'auto'; } };
 const THEME_NAME = { auto: 'System default', light: 'Light', dark: 'Dark' };
@@ -3876,7 +3876,7 @@ function manyDeclineAll(fid) {
   manyMuted.add(fid);
   let n = 0;
   for (const x of [...xfers.values()]) if (x.dir === 'in' && x.fid === fid && x.state === 'asked') { decline(x); n++; }
-  toast(`Declined ${n === 1 ? 'it' : n + ' offers'} from ${nameOf(friends[fid])}. Their offers are turned away until you reopen Drop. You can also turn off Nearby in Settings.`);
+  toast(`Declined ${n === 1 ? 'it' : n + ' offers'} from ${nameOf(friends[fid])}. Their offers are turned away until you reopen Drop. You can also turn off Nearby under You, in App settings.`);
 }
 function manyMutedOffer(f, m) {
   if (!f.near || !manyMuted.has(f.id)) return false;
@@ -4471,7 +4471,19 @@ function qrFromPixels(jsQR, px, W, H) {
 // ---- Shared by the document scanner and the code scanner: open, stop, torch, zoom, tap to focus, take a still
 const camOk = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 const camStop = stream => { if (stream) stream.getTracks().forEach(t => t.stop()); };
-async function camOpen({ w = 1920, h = 1080 } = {}) { // the back camera
+// The phone or browser decides whether to remember "Allow", not Drop: iPhones forget it after a minute or so,
+// Chrome after "this time" only. Being asked a second time is the cue to say, once, which setting stops it.
+const camState = async () => { try { return (await navigator.permissions.query({ name: 'camera' })).state; } catch (e) { return ''; } };
+const camHow = () => window.__app ? '' : isIOS
+  ? 'iPhones forget a web app\u2019s camera permission after about a minute. To stop the asking, open the iPhone\u2019s Settings, then Apps, Safari, Camera, and choose Allow. That setting is for every website; choose Ask there to undo it.'
+  : 'When your browser asks for the camera, choose Allow while visiting the site, not Allow this time. Asked already? Open this site\u2019s settings in the browser and set Camera to Allow.';
+async function camAsked(before) { // the camera opened: did they have to say yes again?
+  if (window.__app || before !== 'prompt') return;
+  const n = pref('camAsks', 0) + 1; setPref('camAsks', n);
+  if (n === 2) notice('cam-how', '', 'scan', 'One setting on your phone or browser stops it. Tap to see which.', 'set:setApp', 'Tired of being asked for the camera?');
+}
+async function camOpen(o) { const before = await camState(), s = await camStart(o); camAsked(before); return s; }
+async function camStart({ w = 1920, h = 1080 } = {}) { // the back camera
   const video = { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h } };
   try { return await navigator.mediaDevices.getUserMedia({ video }); }
   catch (e) {
@@ -5057,6 +5069,10 @@ function swipeRow(li, inner) {
 }
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.friend.open')) closeRows(); });
 
+// ---- No zooming: iPhones ignore the viewport's user-scalable, and a laptop's trackpad pinch is a wheel with ctrl
+for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
+document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+
 // ---- Swipe left / right on the page: next / previous tab
 // Works anywhere on the screen (also the empty space under a short page); the page follows the finger.
 (() => {
@@ -5167,6 +5183,8 @@ function renderSetSubs() {
     : Notification.permission === 'denied' ? 'Blocked in browser settings'
     : (Notification.permission === 'granted' && myPush) ? 'On' : 'Off';
   $('filesSub').textContent = pref('autoSave', false) && !isIOS ? 'Saved automatically' : 'Saved when you tap Save';
+  $('camHow').textContent = camHow();
+  camState().then(s => { $('camRow').hidden = !!window.__app || s === 'granted' || !camOk(); }); // remembered already: nothing to say
   renderKeyPage(); renderLogins();
 }
 
@@ -5358,7 +5376,7 @@ async function start() {
     $('setup').hidden = true;
     fresh = !!made;
     if (!made) toast(`Welcome back, ${me.name}. Your friends are here.`);
-    else if (made === 'none') toast('Backup is off for now. Turn it on in Settings so you never lose your friends.');
+    else if (made === 'none') toast('Backup is off for now. Turn it on under You so you never lose your friends.');
   }
   $('main').hidden = false; $('tabs').hidden = false;
   noticeNews(fresh);
@@ -6093,12 +6111,14 @@ async function noticeDrop(key, forGood = false) {
 }
 // After an update with something to tell (raise NEWS, and rewrite the page setNews in index.html):
 // one entry in the bell, once. Never a pop-up, and not for someone who just started with Drop.
-const NEWS = 47;
+const NEWS = 48;
 function noticeNews(fresh) {
   $('newsApp').hidden = !isAndroid || !!window.__app; // Android, in a browser: the app is worth knowing about
+  $('newsCam').hidden = !!window.__app; // the app remembers the camera
   if (pref('news', 0) >= NEWS) return;
   setPref('news', NEWS);
-  if (!fresh) notice('news-' + NEWS, '', 'spark', 'Drop has a new look. Your friends come first: tap a face to send.', 'set:setNews', 'What\u2019s new in Drop');
+  for (const n of notices.filter(n => n.key.startsWith('news-'))) noticeDrop(n.key); // only the newest
+  if (!fresh) notice('news-' + NEWS, '', 'spark', 'A new look with softer colours, location until you stop, adding friends by Drop ID, and more.', 'set:setNews', 'What\u2019s new in Drop');
 }
 // A transfer changed state (setState): offered, then how it ended
 function noticeXfer(x) {

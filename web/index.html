@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Drop">
-<meta name="theme-color" content="#F5F4FA" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#131019" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4F4F6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0A0A0C" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <title>Drop</title>
@@ -427,6 +427,10 @@
         <span class="row-text"><b>Let people find me by my Drop ID</b><small>Only while Drop is open, and only people who have your ID. You still accept each one</small></span>
         <input type="checkbox" class="switch" id="prefFindable">
       </label>
+      <div class="lrow" id="camRow" hidden>
+        <span class="round"><i class="ic" data-ic="scan"></i></span>
+        <span class="row-text"><b>Camera access</b><small id="camHow"></small></span>
+      </div>
       <form class="field" id="pinSetForm" hidden autocomplete="off">
         <input id="pinSet" type="password" inputmode="numeric" maxlength="12" placeholder="New PIN (4 to 12 digits)" aria-label="New PIN">
         <button class="btn" type="submit">Set PIN</button>
@@ -502,13 +506,14 @@
 
   <div class="spage" id="setNews" data-title="What's new" hidden>
     <div class="list plain tips">
-      <div class="lrow"><span class="round"><i class="ic" data-ic="palette"></i></span><span class="row-text"><b>A new look</b><small>Your friends come first: tap a face on Home to send. The bar at the bottom has names and no longer covers anything, and settings are under You.</small></span></div>
-      <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share your location until you stop</b><small>Or for 15 minutes, 1 hour or 8 hours. Your friend follows you on a live map. If their Drop is closed and notifications are on, they get one when you start.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="palette"></i></span><span class="row-text"><b>A new look</b><small>Your friends come first: tap a face on Home to send. Softer colours, a page that fits your screen and no longer zooms by accident, and settings under You.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share your location until you stop</b><small>Or for 15 minutes, 1 hour or 8 hours. Your friend follows you on a live map, and gets a notification when you start if theirs are on. The green bar at the top stops it, for one friend or everyone.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="userplus"></i></span><span class="row-text"><b>Add a friend by Drop ID or link</b><small>In Add a friend, type their Drop ID or paste their link. Searching by ID works while you both have Drop open.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="wifi"></i></span><span class="row-text"><b>Send to everyone nearby</b><small>Pick your files once and send them to all the people on your Wi-Fi, or tick just some of them.</small></span></div>
-      <div class="lrow"><span class="round"><i class="ic" data-ic="phone"></i></span><span class="row-text"><b>Where you're logged in</b><small>See every device using your Drop and log one out, in Settings. The bell tells you when there's a new login.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="phone"></i></span><span class="row-text"><b>Where you're logged in</b><small>See every device using your Drop and log one out, under You. The bell tells you when there's a new login.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="bell"></i></span><span class="row-text"><b>The bell</b><small>What happened lately, kept on this device only. Slide one off to delete it.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="scan"></i></span><span class="row-text"><b>Quicker scanning</b><small>Hold your phone over a page: Drop finds the edges and takes the picture by itself.</small></span></div>
+      <div class="lrow" id="newsCam"><span class="round"><i class="ic" data-ic="lock"></i></span><span class="row-text"><b>Asked for the camera every time?</b><small>One setting on your phone or browser stops it. The steps are under You, in App settings.</small></span></div>
       <a class="lrow" id="newsApp" href="/app" hidden><span class="round"><i class="ic" data-ic="down"></i></span><span class="row-text"><b>Drop for Android</b><small>An app of its own. Transfers and location sharing keep going with Drop closed. Tap to get it.</small></span></a>
       <div class="lrow"><span class="round"><i class="ic" data-ic="image"></i></span><span class="row-text"><b>Drop's own camera is gone</b><small>Your phone's camera takes better photos. Take them there, then pick them in Drop.</small></span></div>
     </div>
@@ -522,7 +527,7 @@
       <div class="lrow"><span class="round"><i class="ic" data-ic="shield"></i></span><span class="row-text"><b>Private</b><small>Files go straight from phone to phone, encrypted, and are checked on arrival. Nothing is stored on a server, unless you choose <i>Send now</i> for a friend who isn’t on Drop.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="clock"></i></span><span class="row-text"><b>Friend not on Drop? Send now anyway</b><small>Tap <i>Send now</i> and close Drop: they get the files when they’re back. Your phone encrypts them first, so Drop’s server holds only copies it can’t read. They’re deleted once your friend’s Drop collects and checks them, or after 7 days. Up to 1 GB at a time.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share my location</b><small>Swipe a friend (or open them) and choose 15 minutes, 1 hour, 8 hours or until you stop. Only they see it, encrypted, until the time runs out or you tap Stop. They watch you move on a live map. With notifications on, they hear about it even with Drop closed. In a browser it only updates while Drop is open on screen (Drop keeps the screen on), and they see when it's paused. The Drop app for Android keeps going with Drop closed. The map pictures come from OpenStreetMap, which sees the area viewed but not who is sharing.</small></span></div>
-      <div class="lrow"><span class="round"><i class="ic" data-ic="qr"></i></span><span class="row-text"><b>Safety code</b><small>Tap a friend's avatar and compare the code with theirs. The same numbers mean nobody got between you when you paired.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="qr"></i></span><span class="row-text"><b>Safety code</b><small>Tap a friend in your list and compare the code with theirs. The same numbers mean nobody got between you when you paired.</small></span></div>
     </div>
   </div>
 </dialog>
