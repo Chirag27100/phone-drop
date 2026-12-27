@@ -2508,7 +2508,7 @@ document.querySelectorAll('[data-ic]').forEach(i => { i.innerHTML = svgOf(i.data
 // because many phone cameras can't read a light-on-dark code)
 // Drop's mark: a white drop with a down arrow (drawn on the purple square in the middle of every QR code)
 const DROP_MARK = '<path fill="#fff" d="M12 2.6c-.35 0-.68.18-.88.47C8.2 7.2 5.6 10.8 5.6 14.4a6.4 6.4 0 0 0 12.8 0c0-3.6-2.6-7.2-5.52-11.33A1.07 1.07 0 0 0 12 2.6z"/>'
-  + '<path class="qr-logo-arrow" fill="none" stroke="#7A3CFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M12 10.6v6.2M9.4 14.3 12 16.9l2.6-2.6"/>';
+  + '<path class="qr-logo-arrow" fill="none" stroke="#472A7A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M12 10.6v6.2M9.4 14.3 12 16.9l2.6-2.6"/>';
 function qrSvg(text) {
   const qr = qrcode(0, 'Q'); qr.addData(text); qr.make();
   const n = qr.getModuleCount(), q = 1, size = n + 2 * q;
@@ -4075,7 +4075,7 @@ function s2Draw() {
   const P = c.pts.map(p => [ox + p.x * s, oy + p.y * s]);
   g.fillStyle = 'rgba(0,0,0,.45)'; g.beginPath(); g.rect(0, 0, r.width, r.height);
   g.moveTo(...P[0]); for (const p of [P[3], P[2], P[1]]) g.lineTo(...p); g.closePath(); g.fill('evenodd');
-  g.strokeStyle = '#A472FF'; g.lineWidth = 3; g.beginPath(); g.moveTo(...P[0]); for (const p of P.slice(1)) g.lineTo(...p); g.closePath(); g.stroke();
+  g.strokeStyle = '#6B4FA3'; g.lineWidth = 3; g.beginPath(); g.moveTo(...P[0]); for (const p of P.slice(1)) g.lineTo(...p); g.closePath(); g.stroke();
   document.querySelectorAll('.s2-h').forEach((h, i) => { h.style.left = P[i][0] + 'px'; h.style.top = P[i][1] + 'px'; });
 }
 window.addEventListener('resize', () => { if (s2dlg.open) s2Draw(); });
@@ -4719,7 +4719,7 @@ function s2LiveDraw(pts, steady) {
   if (!pts) return;
   g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](b.ox + p.x * v.videoWidth * b.s, b.oy + p.y * v.videoHeight * b.s)); g.closePath();
   g.fillStyle = steady ? 'rgba(164,114,255,.32)' : 'rgba(164,114,255,.14)'; g.fill();
-  g.strokeStyle = '#A472FF'; g.lineWidth = steady ? 5 : 3; g.lineJoin = 'round'; g.stroke();
+  g.strokeStyle = '#6B4FA3'; g.lineWidth = steady ? 5 : 3; g.lineJoin = 'round'; g.stroke();
 }
 async function s2Snap(seen) {
   const L = live, S = s2; if (!L || !L.stream || L.busy) return;

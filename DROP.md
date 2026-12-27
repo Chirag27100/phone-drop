@@ -88,8 +88,8 @@ If something is paused, Drop says "paused". If a friend can't be notified, it sa
 something, the text admits it. The logins page tells you that a stolen phone which never comes online can't be wiped.
 
 ### 2.7 Calm design
-Quiet colours, one violet, few things on screen. Home opens with the people you send to: tap a face, pick files. Violet
-is only for what you press: the owner found a big bright violet panel hard on the eyes, so v48 took it out. Avatars are drop-shaped, headings are in normal
+Quiet colours, one violet, few things on screen. Home opens with the people you send to: tap a face, pick files. Purple
+is only for what you press, and always a deep, dark one: the owner finds bright purple hard on the eyes (v48, v49). Avatars are drop-shaped, headings are in normal
 sentences, and nothing may cover anything else, down to a phone 320 px wide. Features were removed as readily as added:
 statistics tiles and a duplicate Add friend button were built, then taken out.
 
@@ -930,7 +930,8 @@ complaints.
 | 27 Dec | `fa913a5` | Android app 4 offered in the apps |
 | 27 Dec | `ae03022` | A slim location bar with a Stop for each friend; the header stays clear of the clock, v46 |
 | 27 Dec | `24be8fa` | The new look: friends first on Home, a solid bar with names, every page and sheet tidied, v47 |
-| 27 Dec | (this one) | The softer violet and neutral greys are back, no more big bright panel; no zooming, and the page fits every screen; how to stop the camera question; What's new, v48 |
+| 27 Dec | `5ffc88c` | The softer violet and neutral greys are back, no more big bright panel; no zooming, and the page fits every screen; how to stop the camera question; What's new, v48 |
+| 27 Dec | (this one) | A deep, dark purple instead of the bright one, v49 |
 
 ---
 

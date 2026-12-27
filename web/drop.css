@@ -1,9 +1,9 @@
-/* Drop: your people first, calm neutral surfaces, violet only on what you press (--fill, with --fill-ink on it)
-   and on words and icons (--accent). No big areas of bright colour. Avatars are droplets (--drop). */
+/* Drop: your people first, calm neutral surfaces, a deep dark purple only on what you press (--fill, with --fill-ink on it)
+   and on words and icons (--accent). Never a bright purple: the owner finds it hard on the eyes. Avatars are droplets (--drop). */
 :root {
   --bg:#F4F4F6; --card:#FFFFFF; --card-2:#F1F1F4; --round:#EDEDF1; --line:#E5E5EA;
   --ink:#111114; --muted:#67676F; --faint:#A6A6AF;
-  --fill:#7A3CFF; --fill-ink:#FFFFFF; --accent:#7A3CFF; --accent-soft:#EFE7FF;
+  --fill:#472A7A; --fill-ink:#FFFFFF; --accent:#4F3088; --accent-soft:#E9E4F2;
   --ok:#0E8548; --ok-soft:#DDF3E6; --bad:#CC3339; --bad-soft:#FCE6E7; --blue:#2467D6; --blue-soft:#E0EAFF;
   --r-xl:28px; --r-lg:22px; --r-md:16px; --r-sm:12px; --drop:50% 12% 50% 50%;
   color-scheme:light;
@@ -12,7 +12,7 @@
   :root:not([data-theme=light]) {
     --bg:#0A0A0C; --card:#16161A; --card-2:#232328; --round:#222227; --line:#26262C;
     --ink:#F5F5F7; --muted:#9A9AA3; --faint:#5C5C66;
-    --fill:#A472FF; --fill-ink:#0E0818; --accent:#A472FF; --accent-soft:#2A1F40;
+    --fill:#4E3185; --fill-ink:#F3EFFA; --accent:#AC9BCB; --accent-soft:#221A33;
     --ok:#3DCB80; --ok-soft:#13281C; --bad:#FF6B70; --bad-soft:#331A1C; --blue:#5B9BFF; --blue-soft:#15223A;
     color-scheme:dark;
   }
@@ -20,7 +20,7 @@
 :root[data-theme=dark] {
   --bg:#0A0A0C; --card:#16161A; --card-2:#232328; --round:#222227; --line:#26262C;
   --ink:#F5F5F7; --muted:#9A9AA3; --faint:#5C5C66;
-  --fill:#A472FF; --fill-ink:#0E0818; --accent:#A472FF; --accent-soft:#2A1F40;
+  --fill:#4E3185; --fill-ink:#F3EFFA; --accent:#AC9BCB; --accent-soft:#221A33;
   --ok:#3DCB80; --ok-soft:#13281C; --bad:#FF6B70; --bad-soft:#331A1C; --blue:#5B9BFF; --blue-soft:#15223A;
   color-scheme:dark;
 }
@@ -227,7 +227,7 @@ div.lrow { cursor:default; }
 .xfer.done .x-status { color:var(--ok); font-weight:600; }
 .xfer.failed .x-status, .xfer.declined .x-status { color:var(--bad); }
 .bar { height:8px; border-radius:4px; background:var(--card-2); overflow:hidden; }
-.bar i { display:block; height:100%; border-radius:4px; background:var(--fill); transition:width .3s; }
+.bar i { display:block; height:100%; border-radius:4px; background:color-mix(in srgb, var(--fill) 50%, var(--accent)); transition:width .3s; }
 .xfer.done .bar i { background:var(--ok); }
 .x-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .x-actions .btn { flex:1 1 auto; height:46px; font-size:15px; padding:0 16px; } /* they fill the row, however many there are */
