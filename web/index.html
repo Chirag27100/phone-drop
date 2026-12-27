@@ -7,8 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Drop">
-<meta name="theme-color" content="#F4F4F6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0A0A0C" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F5F4FA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131019" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
 <title>Drop</title>
@@ -25,7 +25,6 @@
   <div class="top-right">
     <span class="status" id="statusPill"><span class="dot" id="relay"></span><span id="relayText">Connecting…</span></span>
     <button class="bell-btn" id="bellBtn" type="button" aria-label="Notifications" title="Notifications"><i class="ic" data-ic="bell"></i><i class="badge ask" id="bellBadge" hidden></i></button>
-    <button class="me-btn gear" id="settingsBtn" aria-label="You and settings" title="You and settings"><span id="meInitial">·</span></button>
   </div>
   <!-- Share my location: always on screen while this phone shares it -->
   <div class="loc-banner" id="locBanner" role="status" hidden>
@@ -39,7 +38,7 @@
 
   <!-- First visit: name this device -->
   <section class="card setup" id="setup" hidden>
-    <span class="art art-send" aria-hidden="true"></span>
+    <img class="setup-mark" src="/icons/icon-192.png" alt="" width="64" height="64">
     <p class="big">Send photos and files to friends</p>
     <p class="muted">Full quality, phone to phone, end-to-end encrypted. Works between iPhone, Android and laptops.</p>
     <div class="setup-link" id="setupLink" hidden>
@@ -75,29 +74,28 @@
     <!-- ============================================================ Home -->
     <div class="tabpanel two" id="tab-home" role="tabpanel" aria-labelledby="tabbtn-home">
       <div class="col col-a">
-      <!-- Summary: big number, the latest two transfers, and the main action -->
-      <div class="card summary">
-        <p class="label" id="sumLabel">Shared this month</p>
-        <p class="amount" id="sumAmount">0 MB</p>
-        <ul class="recent" id="recent"></ul>
-        <div class="hero-acts">
-          <button class="hero-act main" id="heroSend" type="button" title="Photos, videos, anything. Full quality, straight to a friend.">
-            <span class="ha-ic"><i class="ic" data-ic="send"></i></span>
-            <span class="ha-t"><b>Send files</b><small>Full quality</small></span>
-          </button>
-          <button class="hero-act" id="heroScan" type="button" title="Pages from the camera into one PDF, for friends, favourites or a one-time link.">
-            <span class="ha-ic"><i class="ic" data-ic="scan"></i></span>
-            <span class="ha-t"><b>Scan &amp; share</b><small>Pages to PDF</small></span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Someone is waiting for an answer -->
+      <!-- People asking to be your friend, and files waiting for an answer: first, because they need you -->
+      <div class="reqs" id="reqCards"></div>
       <button class="card needs" id="needsCard" type="button" hidden>
         <span class="round accent"><i class="ic" data-ic="down"></i></span>
         <span class="row-text"><b id="needsTitle"></b><small id="needsSub">Tap to accept or decline</small></span>
         <i class="ic chev" data-ic="chev"></i>
       </button>
+
+      <!-- The hero: the people you send to. Tap a face, pick files, gone. -->
+      <section class="hero" aria-labelledby="heroTitle">
+        <h2 id="heroTitle">Who's it for?</h2>
+        <p id="heroSub" hidden>Add a friend once, then tap their face to send. For anyone else, there's a link that works once.</p>
+        <div class="quick" id="quick"></div>
+        <div class="hero-acts" id="heroActs">
+          <button class="hero-act main" id="heroSend" type="button"><i class="ic" data-ic="send"></i>Send files</button>
+          <button class="hero-act" id="heroScan" type="button"><i class="ic" data-ic="scan"></i>Scan</button>
+        </div>
+        <div class="hero-acts" id="heroStart" hidden>
+          <button class="hero-act main" id="heroAdd" type="button"><i class="ic" data-ic="userplus"></i>Add a friend</button>
+          <button class="hero-act" id="heroLink" type="button"><i class="ic" data-ic="link"></i>Send a link</button>
+        </div>
+      </section>
 
       <!-- Friends sharing their location with us (share my location) -->
       <div class="loc-cards" id="locCards" hidden></div>
@@ -106,9 +104,12 @@
       <div class="card nearcard" id="nearCard" hidden>
         <div class="near-head"><p class="label">Nearby</p><button class="near-refresh" id="nearRefresh" type="button" aria-label="Refresh nearby"><i class="ic" data-ic="refresh"></i></button></div>
         <div class="quick" id="nearList"></div>
-        <p class="near-empty" id="nearEmpty" hidden>Nobody nearby yet. Ask them to open Drop, then tap refresh.</p>
-        <small class="near-note">On your Wi-Fi right now. They accept each send after checking the safety code.</small>
+        <p class="near-empty" id="nearEmpty" hidden>Nobody on your Wi-Fi has Drop open.</p>
+        <small class="near-note" id="nearNote">On your Wi-Fi now. They check a safety code before accepting.</small>
       </div>
+
+      <!-- A suggestion: one at a time, each can be dismissed -->
+      <div id="forYou"></div>
 
       </div>
       <div class="col col-b">
@@ -122,10 +123,7 @@
       </div>
       <ul class="card list friends" id="friends"></ul>
       <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
-      <p class="hint swipe-hint" id="swipeHint" hidden>Swipe a friend to the left to share your location, edit or remove them.</p>
-      <!-- Things for you: one at a time, each can be dismissed -->
-      <div id="forYou"></div>
-
+      <p class="hint swipe-hint" id="swipeHint" hidden>Tap a friend for more, or swipe left to share your location, edit or remove them.</p>
       </div>
     </div>
 
@@ -148,13 +146,14 @@
       <div class="xlist" id="xOut"></div>
       <div class="card quietcard" id="noOut">
         <span class="round"><i class="ic" data-ic="send"></i></span>
-        <span class="row-text"><b>Nothing going out</b><small>Tap the round send button to send photos, videos or files.</small></span>
+        <span class="row-text"><b>Nothing going out</b><small>Tap Send to pick photos, videos or files.</small></span>
       </div>
       </div>
     </div>
 
     <!-- ============================================================ History -->
     <div class="tabpanel" id="tab-history" role="tabpanel" aria-labelledby="tabbtn-history" hidden>
+      <p class="hist-sum"><b id="sumAmount">0 MB</b> <span id="sumLabel">shared this month</span></p>
       <div class="chips-row">
         <div class="chips" role="group" aria-label="Show">
           <button class="chip on" data-hf="all" type="button">All</button>
@@ -166,29 +165,29 @@
       <div id="historyList"></div>
       <div class="card quietcard" id="historyEmpty">
         <span class="round"><i class="ic" data-ic="clock"></i></span>
-        <span class="row-text"><b>Nothing yet</b><small>Everything you send and receive is listed here.</small></span>
+        <span class="row-text"><b id="historyNone">Nothing yet</b><small>Everything you send and receive is listed here.</small></span>
       </div>
       <p class="hint center">Only a record of who, what and when is kept, on this device. The files themselves are never stored anywhere else.</p>
     </div>
   </section>
 </main>
 
-<!-- Dock: round buttons, the big one in the middle sends -->
+<!-- The bar: along the bottom on phones, a side bar on laptops -->
 <nav class="dock" id="tabs" role="tablist" hidden>
-  <button class="tab on" id="tabbtn-home" data-tab="home" role="tab" aria-selected="true" aria-controls="tab-home" aria-label="Home" title="Home">
-    <i class="ic" data-ic="home"></i>
+  <button class="tab on" id="tabbtn-home" data-tab="home" role="tab" aria-selected="true" aria-controls="tab-home">
+    <i class="ic" data-ic="home"></i><span class="tab-t">Home</span>
   </button>
-  <button class="tab" id="tabbtn-xfers" data-tab="xfers" role="tab" aria-selected="false" aria-controls="tab-xfers" aria-label="Transfers" title="Transfers">
-    <i class="ic" data-ic="xfer"></i><i class="badge" id="xBadge" hidden></i>
+  <button class="tab" id="tabbtn-xfers" data-tab="xfers" role="tab" aria-selected="false" aria-controls="tab-xfers">
+    <i class="ic" data-ic="xfer"></i><span class="tab-t">Transfers</span><i class="badge" id="xBadge" hidden></i>
   </button>
-  <button class="dock-send" id="dockSend" type="button" aria-label="Send files" title="Send files">
-    <i class="ic" data-ic="send"></i>
+  <button class="dock-send" id="dockSend" type="button" aria-label="Send files">
+    <span class="ds-mark"><i class="ic" data-ic="send"></i></span><span class="tab-t">Send files</span>
   </button>
-  <button class="tab" id="tabbtn-history" data-tab="history" role="tab" aria-selected="false" aria-controls="tab-history" aria-label="History" title="History">
-    <i class="ic" data-ic="clock"></i>
+  <button class="tab" id="tabbtn-history" data-tab="history" role="tab" aria-selected="false" aria-controls="tab-history">
+    <i class="ic" data-ic="clock"></i><span class="tab-t">History</span>
   </button>
-  <button class="tab" id="dockMe" type="button" aria-label="You and settings" title="You and settings">
-    <i class="ic" data-ic="menu"></i>
+  <button class="tab gear" id="settingsBtn" type="button" aria-label="You and settings">
+    <span class="avatar" id="meInitial">·</span><span class="tab-t">You</span>
   </button>
 </nav>
 
@@ -212,7 +211,7 @@
   <div class="sheet-head">
     <h2 id="bellTitle">Notifications</h2>
     <button class="link" id="bellClear" type="button" hidden>Clear all</button>
-    <button class="iconbtn" id="bellClose" aria-label="Close">×</button>
+    <button class="iconbtn" id="bellClose" aria-label="Close" autofocus>×</button>
   </div>
   <ul class="notices" id="bellList"></ul>
   <p class="empty bell-empty" id="bellEmpty">You're all caught up. Files, requests, reactions, shared locations and new logins show up here.</p>
@@ -361,12 +360,8 @@
   <div class="spage" id="setMain">
     <div class="card profile">
       <span class="avatar big" id="meAvatar"></span>
-      <b class="p-name" id="meName"></b>
-      <small class="p-sub" id="meSince">This device</small>
-      <button class="strip" id="nameBtn" type="button">
-        <i class="strip-ic ic" data-ic="pen"></i>
-        <span><b>Rename this device</b><small>Your friends see this name</small></span>
-      </button>
+      <span class="row-text"><b class="p-name" id="meName"></b><small class="p-sub" id="meSince">This device</small></span>
+      <button class="btn small quiet" id="nameBtn" type="button">Rename</button>
     </div>
     <div class="bento two">
       <button class="card tile" id="setAdd" type="button">
@@ -507,6 +502,7 @@
 
   <div class="spage" id="setNews" data-title="What's new" hidden>
     <div class="list plain tips">
+      <div class="lrow"><span class="round"><i class="ic" data-ic="palette"></i></span><span class="row-text"><b>A new look</b><small>Your friends come first: tap a face on Home to send. The bar at the bottom has names and no longer covers anything, and settings are under You.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share your location until you stop</b><small>Or for 15 minutes, 1 hour or 8 hours. Your friend follows you on a live map. If their Drop is closed and notifications are on, they get one when you start.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="userplus"></i></span><span class="row-text"><b>Add a friend by Drop ID or link</b><small>In Add a friend, type their Drop ID or paste their link. Searching by ID works while you both have Drop open.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="wifi"></i></span><span class="row-text"><b>Send to everyone nearby</b><small>Pick your files once and send them to all the people on your Wi-Fi, or tick just some of them.</small></span></div>
@@ -657,7 +653,7 @@
     <button class="btn quiet" data-loc-min="ever" id="locEver" type="button">Until I stop</button>
   </div>
   <p class="hint">Your browser then asks to let Drop use your location. That's only so Drop can read where you are and send it, encrypted, to them. You can stop at any time from the bar at the top.</p>
-  <p class="hint"><b id="locLimit"></b></p>
+  <p class="hint" id="locLimit"></p>
 </dialog>
 
 <!-- The Android app: a newer one to install -->
@@ -731,7 +727,7 @@
   <p class="my-id"><span>My Drop ID</span><b id="myId"></b><button class="btn small quiet" id="myIdCopy" type="button">Copy</button></p>
   <p class="label">Got a link or a Drop ID?</p>
   <form class="field find" id="findForm" autocomplete="off">
-    <input id="findText" maxlength="2000" placeholder="Paste a link or type an ID" aria-label="A friend's link or Drop ID" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <input id="findText" maxlength="2000" placeholder="Link or Drop ID" aria-label="A friend's link or Drop ID" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="search">
     <button class="btn quiet" id="findPaste" type="button">Paste</button>
     <button class="btn" id="findBtn" type="submit">Find</button>
   </form>

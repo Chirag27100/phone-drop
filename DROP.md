@@ -88,8 +88,10 @@ If something is paused, Drop says "paused". If a friend can't be notified, it sa
 something, the text admits it. The logins page tells you that a stolen phone which never comes online can't be wiped.
 
 ### 2.7 Calm design
-Neutral colours, one violet accent, big numbers, few things on screen. Features were removed as readily as added:
-statistics tiles, a duplicate Add friend button and the Quick send row were all built, then taken out.
+Quiet colours, one violet, few things on screen. Home opens with the people you send to: tap a face, pick files. That
+violet panel is the one loud thing; everything around it stays calm. Avatars are drop-shaped, headings are in normal
+sentences, and nothing may cover anything else, down to a phone 320 px wide. Features were removed as readily as added:
+statistics tiles and a duplicate Add friend button were built, then taken out.
 
 ### 2.8 It should still be there when things go wrong
 The owner asked repeatedly how Drop could work without internet, during blackouts and in emergencies, including radio
@@ -158,7 +160,7 @@ comment in `store-worker.js` says "Phone Remote Drop".
 - **`5972bca` The scanner opened underneath the Add friend box.** Browsers draw modal boxes above everything, camera
   included. The box now closes first.
 - **`63a8154` Tabs and themes.** Friends, Transfers and History became tabs, with Auto, Light and Dark themes.
-- **`2fed0de` The calm redesign.** This set today's look: neutral colours, one violet accent, a dock with a large Send
+- **`2fed0de` The calm redesign.** This set the look until v47: neutral colours, one violet accent, a dock with a large Send
   button in the middle, sheets that slide up, and settings split into pages.
 - **`0cb8e6b`, `2a554dc`** Laptop layout, QR styling, and swiping between tabs with the page following the finger.
 
@@ -926,7 +928,8 @@ complaints.
 | 27 Dec | `02d9e6c` | Android app 3 offered in the apps |
 | 27 Dec | `6fd72d9` | Notifications match the new features, What's new, v45, Android app 4 |
 | 27 Dec | `fa913a5` | Android app 4 offered in the apps |
-| 27 Dec | (this one) | A slim location bar with a Stop for each friend; the header stays clear of the clock, v46 |
+| 27 Dec | `ae03022` | A slim location bar with a Stop for each friend; the header stays clear of the clock, v46 |
+| 27 Dec | (this one) | The new look: friends first on Home, a solid bar with names, every page and sheet tidied, v47 |
 
 ---
 

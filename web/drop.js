@@ -1740,22 +1740,25 @@ function render() {
   // friends: rebuilt only when something about them changed (a rebuild under a finger loses the tap)
   const list = $('friends');
   const fs = Object.values(friends).filter(f => !f.temp).sort((a, b) => (!!b.fav - !!a.fav) || nameOf(a).localeCompare(nameOf(b)));
-  $('noFriends').hidden = fs.length > 0 || requests.size > 0;
+  $('noFriends').hidden = fs.length > 0;
   const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.nick, f.emoji, f.color, f.confirmed, online(f.id), !!f.push, !!f.fav, !!f.mine]), [...requests.keys()], Object.values(groups).map(g => [g.gid, g.name, g.members.join()])]);
   const rebuilt = fsig !== friendsSig;
   if (rebuilt) {
     friendsSig = fsig; list.textContent = '';
     // People who opened one of our shared links: add them only if we say so
-    for (const r of requests.values()) {
-      const li = el('li', 'friend request');
-      const info = el('div', 'who');
-      info.append(el('b', '', r.name), el('small', '', r.near || r.byId ? `${r.near ? 'Nearby, wants' : 'Found you by your Drop ID, and wants'} to be your friend. Safety code ${r.code || ''}: check it matches their screen.` : 'Wants to be your friend (used your shared link)'));
+    $('reqCards').replaceChildren(...[...requests.values()].map(r => {
+      const c = el('div', 'card reqcard'), head = el('div', 'rq-head'), info = el('span', 'row-text'), acts = el('div', 'x-actions');
+      info.append(el('b', '', `${r.name} wants to be your friend`),
+        el('small', '', r.near ? 'They\u2019re on your Wi-Fi.' : r.byId ? 'They found you by your Drop ID.' : 'They used the link you shared.'));
+      head.append(avatarOf(r), info); c.append(head);
+      if (r.near || r.byId) { const s = el('div', 'x-safety'); s.append(el('small', '', 'Check that their screen shows the same code'), el('b', '', r.code || '\u2026')); c.append(s); }
       const yes = el('button', 'btn', 'Add'), no = el('button', 'btn quiet', 'Ignore');
+      yes.type = no.type = 'button';
       yes.addEventListener('click', () => answerRequest(r, true));
       no.addEventListener('click', () => answerRequest(r, false));
-      li.append(el('span', 'dot on'), info, yes, no);
-      list.append(li);
-    }
+      acts.append(yes, no); c.append(acts);
+      return c;
+    }));
   } else fs.length = 0;
   for (const f of fs) {
     const li = el('li', 'friend');
@@ -1772,13 +1775,11 @@ function render() {
       : f.hello.until < Date.now() ? 'The link expired. Ask them for a new one.'
       : f.hello.link ? `Waiting for them to accept (until ${until})` : 'Waiting for them to confirm…';
     const on = f.confirmed && online(f.id);
-    info.append(el('b', '', nameOf(f) + (f.fav ? ' \u2605' : '') + (f.mine ? ' \u00b7 your device' : '')), el('small', on ? 'ok' : '', !f.confirmed ? pending : on ? 'Has Drop open' : (f.push ? 'Not open · gets a ping' : "Not open · can't be pinged yet")));
-    const send = el('button', 'btn small', 'Send');
+    info.append(el('b', '', nameOf(f) + (f.fav ? ' \u2605' : '')), el('small', on ? 'ok' : '', !f.confirmed ? pending : (f.mine ? 'Your device. ' : '') + (on ? 'Has Drop open' : f.push ? 'Gets a notification' : 'Gets it when they open Drop')));
+    const send = el('button', 'btn small quiet', 'Send');
     send.disabled = !f.confirmed;
     send.addEventListener('click', () => openSend(f));
-    dot.classList.remove('online'); // the status dot below says it instead
-    const pres = el('span', 'pres' + (on ? ' on' : '')); pres.title = on ? 'Online' : 'Offline'; pres.setAttribute('aria-label', pres.title);
-    inner.append(dot, info, pres, send);
+    inner.append(dot, info, send);
     const acts = el('div', 'f-actions');
     const ed = el('button', 'edit'); ed.type = 'button'; ed.append(icon('pen'), el('span', '', 'Edit'));
     const del = el('button', 'del'); del.type = 'button'; del.append(icon('trash'), el('span', '', 'Remove'));
@@ -1845,8 +1846,10 @@ function card(x) {
   const f = friends[x.fid] || { name: x.fromName || 'Someone' };
   const c = el('div', 'xfer ' + x.state);
   const head = el('div', 'x-head');
-  head.append(el('b', '', x.dir === 'out' ? `To ${nameOf(f)}` : `From ${nameOf(f)}`),
-    el('small', '', `${x.meta.length} ${x.meta.length === 1 ? 'file' : 'files'} · ${fmtSize(x.total)}`));
+  const ht = el('span', 'row-text');
+  ht.append(el('b', '', x.dir === 'out' ? `To ${nameOf(f)}` : `From ${nameOf(f)}`),
+    el('small', '', `${x.meta.length} ${x.meta.length === 1 ? 'file' : 'files'}, ${fmtSize(x.total)}`));
+  head.append(avatarOf(f), ht);
   c.append(head);
   // Each file with its real format and size (shows whether you got the HEIC/HEVC originals)
   const list = el('ul', 'x-files');
@@ -2218,7 +2221,7 @@ function applyTheme(t) {
   if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
   else document.documentElement.removeAttribute('data-theme');
   const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.setAttribute('content', dark ? '#0A0A0C' : '#F4F4F6'); m.removeAttribute('media'); });
+  document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.setAttribute('content', dark ? '#131019' : '#F5F4FA'); m.removeAttribute('media'); });
 }
 const themeNow = () => { try { return localStorage.getItem('drop-theme') || 'auto'; } catch (e) { return 'auto'; } };
 const THEME_NAME = { auto: 'System default', light: 'Light', dark: 'Dark' };
@@ -2242,7 +2245,7 @@ async function renderHistory() {
   const list = all.filter(h => historyFilter === 'all' || h.dir === historyFilter);
   const box = $('historyList'); box.textContent = '';
   $('historyEmpty').hidden = list.length > 0;
-  $('historyEmpty').textContent = all.length ? (historyFilter === 'in' ? 'Nothing received yet.' : 'Nothing sent yet.') : 'Nothing sent or received yet.';
+  $('historyNone').textContent = all.length ? (historyFilter === 'in' ? 'Nothing received yet' : 'Nothing sent yet') : 'Nothing yet';
   $('historyClear').hidden = all.length === 0;
   const word = { done: 'Done', failed: 'Failed', declined: 'Declined', cancelled: 'Cancelled' };
   const today = new Date().toDateString(), yest = new Date(Date.now() - 864e5).toDateString();
@@ -2256,15 +2259,15 @@ async function renderHistory() {
     }
     const f = friends[h.fid];
     const li = el('li', 'h-item ' + h.state);
-    const av = el('span', 'avatar small');
+    const av = el('span', 'avatar');
     av.textContent = (f && f.emoji) || ((f && nameOf(f)) || h.who || '?').trim().charAt(0).toUpperCase();
-    if (f && f.color) av.style.background = f.color;
+    if (f && f.color) { av.style.background = f.color; av.style.color = '#fff'; }
     const info = el('div', 'h-info');
     const what = h.n === 1 ? h.first : `${h.n} files`;
     info.append(el('span', 'h-main', `${h.dir === 'out' ? 'To' : 'From'} ${(f && nameOf(f)) || h.who}`),
       el('span', 'h-what', what),
-      el('span', 'h-meta', `${fmtSize(h.total)} · ${word[h.state] || h.state} · ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${h.r ? ' \u00b7 ' + h.r : ''}`));
-    li.append(el('span', 'h-dir ' + h.dir, h.dir === 'out' ? '\u2191' : '\u2193'), av, info);
+      el('span', 'h-meta', `${h.state === 'done' ? '' : (word[h.state] || h.state) + ', '}${fmtSize(h.total)}, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
+    li.append(av, info); if (h.r) li.append(el('span', 'h-react', h.r));
     ul.append(li);
   }
 }
@@ -2552,20 +2555,9 @@ function renderHome() {
   $('meInitial').textContent = ini; $('meAvatar').textContent = ini;
   const now = new Date(), monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   const all = histCache || [], done = all.filter(h => h.state === 'done');
-  $('sumLabel').textContent = `Shared in ${now.toLocaleString([], { month: 'long' })}`;
+  $('sumLabel').textContent = `shared in ${now.toLocaleString([], { month: 'long' })}`;
   setAmount($('sumAmount'), done.filter(h => h.at >= monthStart).reduce((a, h) => a + h.total, 0));
   const fs = confirmedFriends();
-  // the last two things that happened
-  const rec = $('recent'); rec.textContent = '';
-  const last = done.slice(-2).reverse();
-  if (!last.length) rec.append(el('li', '', 'Nothing shared yet. Your first send is one tap away.'));
-  for (const h of last) {
-    const li = el('li');
-    const who = (friends[h.fid] && nameOf(friends[h.fid])) || h.who;
-    const what = h.n === 1 ? h.first : `${h.n} files`;
-    li.append(icon(h.dir === 'out' ? 'up' : 'down', 'r-ic ' + h.dir), el('span', '', h.dir === 'out' ? `Sent ${what} to ${who}` : `Got ${what} from ${who}`));
-    rec.append(li);
-  }
   // someone wants to send us something
   const asked = [...xfers.values()].filter(x => x.state === 'asked');
   $('needsCard').hidden = !asked.length;
@@ -2577,48 +2569,21 @@ function renderHome() {
   // quick send
   const qs = JSON.stringify([fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id), !!f.fav, !!f.mine]), Object.values(groups).map(g => [g.gid, g.name, g.members.length])]);
   renderNearby();
-  if (qs !== quickSig && $('quick')) { // (the Quick send row is gone from Home)
+  if (qs !== quickSig) { // the hero: faces to tap, favourites and people with Drop open first
     quickSig = qs;
-    const q = $('quick'); q.textContent = '';
-    const add = el('button', 'q-item add'); add.type = 'button';
-    const aa = el('span', 'avatar'); aa.append(icon('plus'));
-    add.append(aa, el('span', '', 'Add'));
-    add.addEventListener('click', () => { tap(); openAdd(); });
-    const lk = el('button', 'q-item add'); lk.type = 'button';
-    const la = el('span', 'avatar'); la.append(icon('link'));
-    lk.append(la, el('span', '', 'Link'));
-    lk.title = 'Send with a one-time link or QR code';
-    lk.addEventListener('click', () => { tap(); sendWithLink(); });
-    const sc = el('button', 'q-item add'); sc.type = 'button';
-    const sa = el('span', 'avatar'); sa.append(icon('scan'));
-    sc.append(sa, el('span', '', 'Scan'));
-    sc.title = 'Scan a document into a PDF';
-    sc.addEventListener('click', () => { tap(); openDocScanner(null); });
-    q.append(add, lk, sc);
-    const mine = fs.filter(f => f.mine);
-    if (mine.length) { // your own devices, as one "Me"
-      const b = el('button', 'q-item'); b.type = 'button';
-      const a = el('span', 'avatar me'); a.textContent = 'Me';
-      if (mine.some(f => online(f.id))) a.classList.add('online');
-      b.append(a, el('span', '', mine.length === 1 ? nameOf(mine[0]) : 'My devices'));
-      b.title = 'Send to your own devices';
-      b.addEventListener('click', () => { tap(); if (mine.length === 1) openSend(mine[0]); else pickFrom('Send to which device?', mine, d => openSend(d)); });
-      q.append(b);
-    }
-    for (const g of Object.values(groups)) {
-      const b = el('button', 'q-item'); b.type = 'button';
-      const a = el('span', 'avatar grp'); a.append(icon('group'));
-      b.append(a, el('span', '', g.name));
-      b.title = `Send to ${g.name} (${g.members.length})`;
-      b.addEventListener('click', () => { tap(); openSendGroup(g); });
-      q.append(b);
-    }
-    for (const f of fs.filter(f => !f.mine)) {
-      const b = el('button', 'q-item'); b.type = 'button';
-      b.append(avatarOf(f), el('span', '', nameOf(f)));
-      b.addEventListener('click', () => { tap(); openSend(f); });
-      q.append(b);
-    }
+    const face = (avatar, name, title, fn, cls = '') => {
+      const b = el('button', 'q-item' + cls); b.type = 'button'; b.title = title;
+      b.append(avatar, el('span', '', name)); b.addEventListener('click', () => { tap(); fn(); });
+      return b;
+    };
+    const ic = name => { const a = el('span', 'avatar'); a.append(icon(name)); return a; };
+    $('quick').replaceChildren(...fs.slice(0, 11).map(f => face(avatarOf(f), nameOf(f), `Send to ${nameOf(f)}`, () => openSend(f))),
+      ...Object.values(groups).map(g => face(ic('group'), g.name, `Send to ${g.name} (${g.members.length})`, () => openSendGroup(g))),
+      face(ic('plus'), 'Add', 'Add a friend', openAdd, ' add'));
+    const none = !fs.length;
+    $('heroTitle').textContent = none ? 'Send photos and files at full quality' : 'Who\u2019s it for?';
+    $('heroSub').hidden = $('heroStart').hidden = !none;
+    $('quick').hidden = $('heroActs').hidden = none;
   }
   renderForYou(fs);
   renderLocCards(); // share my location: friends sharing with us
@@ -2626,12 +2591,11 @@ function renderHome() {
   $('swipeHint').hidden = !(touch && fs.length && !pref('swiped', false));
 }
 
-// Gentle suggestions, one or two at a time; each can be dismissed for good
+// Gentle suggestions, one at a time; each can be dismissed for good
 function renderForYou(fs) {
   const off = pref('fyOff', []);
   const items = [];
   if (!backedUp()) items.push({ id: 'backup', icon: 'lock', round: 'accent', title: 'Turn on backup', sub: 'Save a passkey: Face ID or your fingerprint brings Drop and your friends back on any phone or browser.', cta: 'Turn on', fn: () => { openSettings(); setPage('setKey'); } });
-  if (!fs.length) items.push({ id: 'add', icon: 'userplus', round: 'green', title: 'Add your first friend', sub: 'Show your code, or scan theirs. It takes ten seconds.', cta: 'Add', fn: openAdd });
   // Only while notifications are off: not yet allowed, or blocked. Once allowed, Home stays quiet
   // (a push address that failed to register is explained in Settings → Notifications instead).
   if (pushSupported() && Notification.permission === 'default')
@@ -2642,7 +2606,7 @@ function renderForYou(fs) {
     sub: isIOS ? 'Tap Share, then Add to Home Screen. It opens like an app and keeps your files safe.' : 'It opens like an app and keeps your friends and files safe.',
     cta: installEvt ? 'Install' : '', fn: installEvt ? async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; fySig = ''; renderHome(); } : null });
   items.push({ id: 'hotspot', icon: 'wifi', round: '', title: 'Sending big videos?', sub: 'Next to each other, turn on Personal Hotspot on one phone: fastest, and no mobile data.' });
-  const show = items.filter(i => !off.includes(i.id)).slice(0, 2);
+  const show = items.filter(i => !off.includes(i.id)).slice(0, 1);
   const sig = JSON.stringify(show.map(i => [i.id, i.cta || '']));
   if (sig === fySig) return;
   fySig = sig;
@@ -2723,7 +2687,8 @@ function sendSomething() {
 $('heroSend').addEventListener('click', sendSomething);
 $('heroScan').addEventListener('click', () => { tap(); openDocScanner(null); });
 $('dockSend').addEventListener('click', sendSomething);
-$('dockMe').addEventListener('click', () => { tap(); openSettings(); });
+$('heroAdd').addEventListener('click', () => { tap(); openAdd(); });
+$('heroLink').addEventListener('click', () => { tap(); sendWithLink(); });
 $('needsCard').addEventListener('click', () => { tap(); showTab('xfers'); });
 document.querySelectorAll('.dock .tab[data-tab]').forEach(b => b.addEventListener('click', tap));
 
@@ -3310,7 +3275,7 @@ function renderNearby() {
   const list = nearOn() ? nearList() : [];
   const sig = JSON.stringify(list.map(n => [n.id, n.name]));
   card.hidden = !nearOn();
-  $('nearEmpty').hidden = !!list.length;
+  $('nearEmpty').hidden = !!list.length; $('nearNote').hidden = $('nearList').hidden = !list.length;
   if (addSheet.open) renderAddNear();
   if (sig === nearSig) return;
   nearSig = sig;
@@ -3559,7 +3524,7 @@ function renderGroupRows() {
     const info = el('div', 'who');
     info.append(el('b', '', g.name), el('small', '', g.members.map(id => friends[id] ? nameOf(friends[id]) : null).filter(Boolean).join(', ') || 'No members'));
     info.addEventListener('click', () => openGroup(g)); a.addEventListener('click', () => openGroup(g));
-    const send = el('button', 'btn small', 'Send'); send.addEventListener('click', () => openSendGroup(g));
+    const send = el('button', 'btn small quiet', 'Send'); send.addEventListener('click', () => openSendGroup(g));
     inner.append(a, info, send); li.append(inner); list.prepend(li);
   }
 }
@@ -5169,7 +5134,7 @@ function setPage(id, back = false) {
   const p = $(id);
   p.classList.remove('from-right', 'from-left'); void p.offsetWidth;
   if (id !== 'setMain') p.classList.add('from-right'); else if (back) p.classList.add('from-left');
-  $('settingsTitle').textContent = p.dataset.title || '';
+  $('settingsTitle').textContent = p.dataset.title || 'You';
   $('settingsBack').hidden = id === 'setMain';
   settingsSheet.scrollTop = 0;
 }
@@ -5197,7 +5162,7 @@ function renderSetSubs() {
   const n = confirmedFriends().length;
   $('meSince').textContent = `This device · ${n} ${n === 1 ? 'friend' : 'friends'}`;
   const lock = { off: 'Off', bio: 'Face ID / fingerprint', pin: 'PIN' }[lockMode()] || 'Off';
-  $('appSub').textContent = `Theme: ${THEME_NAME[themeNow()]} · App lock: ${lock}`;
+  $('appSub').textContent = `Theme: ${THEME_NAME[themeNow()] || THEME_NAME.auto} · App lock: ${lock}`;
   $('notifySub').textContent = !pushSupported() ? 'Not available in this browser'
     : Notification.permission === 'denied' ? 'Blocked in browser settings'
     : (Notification.permission === 'granted' && myPush) ? 'On' : 'Off';
@@ -6071,7 +6036,7 @@ function renderLocCards() {
   for (const fid of Object.keys(locIn)) if (locIn[fid].until <= now || !friends[fid]) { noticeDrop('loc-' + locIn[fid].sid); delete locIn[fid]; setPref('locIn', locIn); locTrack(fid, null); lmMoved(fid, null); }
   const show = Object.entries(locIn).filter(([, s]) => !s.hidden);
   const sig = JSON.stringify(show.map(([fid, s]) => [fid, nameOf(friends[fid]), typeof s.lat, s.paused, LOC.theirs(s, now)]));
-  const where = s => typeof s.lat === 'number' ? [`Updated ${LOC.ago(now - s.at)}`, LOC.accText(s.acc)].filter(Boolean).join(' \u00b7 ') : 'Waiting for their first position\u2026';
+  const where = s => typeof s.lat === 'number' ? [`Updated ${LOC.ago(now - s.at)}`, LOC.accText(s.acc)].filter(Boolean).join(', ') : 'Waiting for their first position\u2026';
   if (sig === locSig) { box.querySelectorAll('.lc-where').forEach((p, i) => { const t = where(show[i][1]); if (p.textContent !== t) p.textContent = t; }); return; } // in place: a rebuild under a finger loses the tap
   locSig = sig; box.textContent = '';
   box.hidden = !show.length;
@@ -6080,22 +6045,17 @@ function renderLocCards() {
     const c = el('div', 'card loccard' + (s.paused ? ' paused' : ''));
     const head = el('div', 'lc-head');
     const t = el('div', 'lc-title');
-    t.append(el('b', '', `${nameOf(f)} is sharing their location`), el('small', '', s.ever ? 'Until they stop it' : `${LOC.left(s.until - now)} · until ${new Date(s.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`));
+    t.append(el('b', '', `${nameOf(f)}\u2019s location`), el('small', '', s.ever ? 'Until they stop' : LOC.left(s.until - now)), el('small', 'lc-where', where(s)));
     const x = el('button', 'fy-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Hide');
     x.addEventListener('click', () => { locSet(fid, { ...locIn[fid], hidden: true }); toast('Hidden. It comes back if they share again.'); });
-    head.append(avatarOf(f), t, x);
-    c.append(head);
-    const has = typeof s.lat === 'number';
-    c.append(el('p', 'lc-where', where(s)));
-    if (s.paused) c.append(el('p', 'lc-note', 'Sharing paused: their Drop isn’t on screen. This is the last place it saw them.'));
-    if (has) {
-      const go = el('button', 'btn lc-map'); go.type = 'button'; go.append(icon('pin'), el('span', '', 'Live map'));
+    head.append(avatarOf(f), t);
+    if (typeof s.lat === 'number') {
+      const go = el('button', 'btn small lc-map', 'Map'); go.type = 'button'; go.setAttribute('aria-label', `See ${nameOf(f)} on a live map`);
       go.addEventListener('click', () => { tap(); openLiveMap(fid); });
-      const a = el('a', 'btn quiet lc-map'); a.href = LOC.mapsUrl(s.lat, s.lon, nameOf(f), isIOS); a.target = '_blank'; a.rel = 'noopener noreferrer';
-      a.addEventListener('click', () => { const n = locIn[fid]; if (n) a.href = LOC.mapsUrl(n.lat, n.lon, nameOf(f), isIOS); }); // where they are now
-      a.append(el('span', '', 'Open in Maps'));
-      const row = el('div', 'lc-acts'); row.append(go, a); c.append(row);
+      head.append(go);
     }
+    head.append(x); c.append(head);
+    if (s.paused) c.append(el('p', 'lc-note', 'Paused: their Drop isn’t on screen. This is the last place it saw them.'));
     box.append(c);
   }
 }
@@ -6133,12 +6093,12 @@ async function noticeDrop(key, forGood = false) {
 }
 // After an update with something to tell (raise NEWS, and rewrite the page setNews in index.html):
 // one entry in the bell, once. Never a pop-up, and not for someone who just started with Drop.
-const NEWS = 45;
+const NEWS = 47;
 function noticeNews(fresh) {
   $('newsApp').hidden = !isAndroid || !!window.__app; // Android, in a browser: the app is worth knowing about
   if (pref('news', 0) >= NEWS) return;
   setPref('news', NEWS);
-  if (!fresh) notice('news-' + NEWS, '', 'spark', 'Location until you stop, add friends by Drop ID, send to everyone nearby, and more.', 'set:setNews', 'What\u2019s new in Drop');
+  if (!fresh) notice('news-' + NEWS, '', 'spark', 'Drop has a new look. Your friends come first: tap a face to send.', 'set:setNews', 'What\u2019s new in Drop');
 }
 // A transfer changed state (setState): offered, then how it ended
 function noticeXfer(x) {
