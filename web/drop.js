@@ -1740,7 +1740,7 @@ function render() {
   // friends: rebuilt only when something about them changed (a rebuild under a finger loses the tap)
   const list = $('friends');
   const fs = Object.values(friends).filter(f => !f.temp).sort((a, b) => (!!b.fav - !!a.fav) || nameOf(a).localeCompare(nameOf(b)));
-  $('noFriends').hidden = fs.length > 0;
+  $('friendsHead').hidden = !($('hero').hidden = fs.length > 0 || !!Object.keys(groups).length);
   const fsig = JSON.stringify([fs.map(f => [f.id, f.name, f.nick, f.emoji, f.color, f.confirmed, online(f.id), !!f.push, !!f.fav, !!f.mine]), [...requests.keys()], Object.values(groups).map(g => [g.gid, g.name, g.members.join()])]);
   const rebuilt = fsig !== friendsSig;
   if (rebuilt) {
@@ -2542,10 +2542,10 @@ function setAmount(node, bytes) {
   node.textContent = n; node.append(el('small', '', u));
 }
 
-// ---- Home: summary, waiting offer, quick send, things for you, tiles
+// ---- Home: waiting offer, nearby, things for you (the friends list is drawn in render)
 let histCache = null;
 async function loadHist() { histCache = (await idb.get('history')) || []; renderHome(); }
-let quickSig = '', fySig = '', installEvt = null;
+let fySig = '', installEvt = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; fySig = ''; renderHome(); });
 window.addEventListener('appinstalled', () => { installEvt = null; fySig = ''; renderHome(); });
 
@@ -2566,25 +2566,7 @@ function renderHome() {
     $('needsTitle').textContent = `${nameOf(friends[x.fid] || { name: x.fromName })} wants to send you ${n} ${n === 1 ? 'file' : 'files'}`;
     $('needsSub').textContent = asked.length > 1 ? `And ${asked.length - 1} more. Tap to answer.` : `${fmtSize(x.total)} · tap to accept or decline`;
   }
-  // quick send
-  const qs = JSON.stringify([fs.map(f => [f.id, nameOf(f), f.emoji, f.color, online(f.id), !!f.fav, !!f.mine]), Object.values(groups).map(g => [g.gid, g.name, g.members.length])]);
   renderNearby();
-  if (qs !== quickSig) { // the hero: faces to tap, favourites and people with Drop open first
-    quickSig = qs;
-    const face = (avatar, name, title, fn, cls = '') => {
-      const b = el('button', 'q-item' + cls); b.type = 'button'; b.title = title;
-      b.append(avatar, el('span', '', name)); b.addEventListener('click', () => { tap(); fn(); });
-      return b;
-    };
-    const ic = name => { const a = el('span', 'avatar'); a.append(icon(name)); return a; };
-    $('quick').replaceChildren(...fs.slice(0, 11).map(f => face(avatarOf(f), nameOf(f), `Send to ${nameOf(f)}`, () => openSend(f))),
-      ...Object.values(groups).map(g => face(ic('group'), g.name, `Send to ${g.name} (${g.members.length})`, () => openSendGroup(g))),
-      face(ic('plus'), 'Add', 'Add a friend', openAdd, ' add'));
-    const none = !fs.length;
-    $('heroTitle').textContent = none ? 'Send photos and files at full quality' : 'Who\u2019s it for?';
-    $('heroSub').hidden = $('heroStart').hidden = !none;
-    $('quick').hidden = $('heroActs').hidden = none;
-  }
   renderForYou(fs);
   renderLocCards(); // share my location: friends sharing with us
   const touch = matchMedia('(pointer: coarse)').matches;
@@ -2684,7 +2666,6 @@ function sendSomething() {
   tap();
   friendPicker('Send to…', '', f => openSend(f));
 }
-$('heroSend').addEventListener('click', sendSomething);
 $('heroScan').addEventListener('click', () => { tap(); openDocScanner(null); });
 $('dockSend').addEventListener('click', sendSomething);
 $('heroAdd').addEventListener('click', () => { tap(); openAdd(); });
@@ -3413,7 +3394,7 @@ function renderAsks() {
 // A name and some friends, kept on this phone. Sending to a group starts one transfer per person
 // (each their own encrypted copy); a group card shows who has it.
 let groups = {}; // gid -> { gid, name, members: [fid] }
-(async () => { groups = (await idb.get('groups')) || {}; quickSig = ''; friendsSig = ''; if (me) render(); })();
+(async () => { groups = (await idb.get('groups')) || {}; friendsSig = ''; if (me) render(); })();
 const saveGroups = () => { friendsSig = ''; vaultSoon(); return idb.set('groups', groups); };
 let editingGroup = null;
 const groupPicked = new Set();
@@ -3444,12 +3425,12 @@ $('groupSave').addEventListener('click', () => {
   const g = editingGroup || { gid: rand(6) };
   g.name = name; g.members = [...groupPicked];
   groups[g.gid] = g; saveGroups();
-  $('groupSheet').close(); quickSig = ''; render();
+  $('groupSheet').close(); render();
   toast(`${name} saved. Tap it in Quick send to send to everyone.`);
 });
 $('groupDelete').addEventListener('click', () => {
   if (!editingGroup || !confirm(`Delete the group ${editingGroup.name}? Nobody is removed as a friend.`)) return;
-  delete groups[editingGroup.gid]; saveGroups(); $('groupSheet').close(); quickSig = ''; render();
+  delete groups[editingGroup.gid]; saveGroups(); $('groupSheet').close(); render();
 });
 function openSendGroup(g) {
   pickFor = 'g:' + g.gid;
@@ -3464,22 +3445,6 @@ function sendToGroup(g, files) {
   for (const f of people) startSend(f, files, { batch });
   toast(`Sending to ${g.name}: ${people.length} people.`);
 }
-// Hold a group's tile to edit it
-document.addEventListener('contextmenu', e => {
-  const t = e.target.closest('#quick .q-item'); if (!t) return;
-  const g = Object.values(groups).find(x => t.title.startsWith(`Send to ${x.name} (`)); if (!g) return;
-  e.preventDefault(); openGroup(g);
-});
-(() => { // a long press on touch screens (iOS has no contextmenu event)
-  let timer = null;
-  document.addEventListener('touchstart', e => {
-    const t = e.target.closest && e.target.closest('#quick .q-item'); if (!t) return;
-    const g = Object.values(groups).find(x => t.title.startsWith(`Send to ${x.name} (`)); if (!g) return;
-    timer = setTimeout(() => { timer = 'fired'; openGroup(g); }, 550);
-  }, { passive: true });
-  const stop = e => { if (timer === 'fired') { e.preventDefault && e.cancelable && e.preventDefault(); } clearTimeout(timer); timer = null; };
-  document.addEventListener('touchend', stop); document.addEventListener('touchmove', () => { clearTimeout(timer); timer = null; }, { passive: true });
-})();
 // Group cards in Outgoing: who has it
 function renderGroupSends() {
   const box = $('xOutGroups'); if (!box) return;

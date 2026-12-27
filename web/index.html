@@ -82,16 +82,11 @@
         <i class="ic chev" data-ic="chev"></i>
       </button>
 
-      <!-- The hero: the people you send to. Tap a face, pick files, gone. -->
-      <section class="hero" aria-labelledby="heroTitle">
-        <h2 id="heroTitle">Who's it for?</h2>
-        <p id="heroSub" hidden>Add a friend once, then tap their face to send. For anyone else, there's a link that works once.</p>
-        <div class="quick" id="quick"></div>
-        <div class="hero-acts" id="heroActs">
-          <button class="hero-act main" id="heroSend" type="button"><i class="ic" data-ic="send"></i>Send files</button>
-          <button class="hero-act" id="heroScan" type="button"><i class="ic" data-ic="scan"></i>Scan</button>
-        </div>
-        <div class="hero-acts" id="heroStart" hidden>
+      <!-- No friends yet: how to start. Goes away with the first friend -->
+      <section class="hero" id="hero" aria-labelledby="heroTitle" hidden>
+        <h2 id="heroTitle">Send photos and files at full quality</h2>
+        <p>Add a friend once, then tap Send next to their name. For anyone else, there's a link that works once.</p>
+        <div class="hero-acts">
           <button class="hero-act main" id="heroAdd" type="button"><i class="ic" data-ic="userplus"></i>Add a friend</button>
           <button class="hero-act" id="heroLink" type="button"><i class="ic" data-ic="link"></i>Send a link</button>
         </div>
@@ -100,6 +95,18 @@
       <!-- Friends sharing their location with us (share my location) -->
       <div class="loc-cards" id="locCards" hidden></div>
 
+      <!-- Friends -->
+      <div class="sec-head friends-head" id="friendsHead" hidden>
+        <p class="label">Friends</p>
+        <span class="head-links">
+          <button class="link" id="newGroupBtn" type="button"><i class="ic" data-ic="group"></i>New group</button>
+          <button class="link" id="addBtn" type="button"><i class="ic" data-ic="plus"></i>Add</button>
+        </span>
+      </div>
+      <ul class="card list friends" id="friends"></ul>
+      <p class="hint swipe-hint" id="swipeHint" hidden>Tap a friend for more, or swipe left to share your location, edit or remove them.</p>
+      </div>
+      <div class="col col-b">
       <!-- People with Drop open on the same Wi-Fi (not friends) -->
       <div class="card nearcard" id="nearCard" hidden>
         <div class="near-head"><p class="label">Nearby</p><button class="near-refresh" id="nearRefresh" type="button" aria-label="Refresh nearby"><i class="ic" data-ic="refresh"></i></button></div>
@@ -108,22 +115,14 @@
         <small class="near-note" id="nearNote">On your Wi-Fi now. They check a safety code before accepting.</small>
       </div>
 
+      <button class="card scan-row" id="heroScan" type="button">
+        <span class="round"><i class="ic" data-ic="scan"></i></span>
+        <span class="row-text"><b>Scan a document</b><small>Pages from the camera, into one PDF</small></span>
+        <i class="ic chev" data-ic="chev"></i>
+      </button>
+
       <!-- A suggestion: one at a time, each can be dismissed -->
       <div id="forYou"></div>
-
-      </div>
-      <div class="col col-b">
-      <!-- Friends -->
-      <div class="sec-head friends-head">
-        <p class="label">Friends</p>
-        <span class="head-links">
-          <button class="link" id="newGroupBtn" type="button"><i class="ic" data-ic="group"></i>New group</button>
-          <button class="link" id="addBtn" type="button"><i class="ic" data-ic="plus"></i>Add</button>
-        </span>
-      </div>
-      <ul class="card list friends" id="friends"></ul>
-      <p class="empty" id="noFriends">No friends yet. Tap Add, then one of you shows a code and the other scans it.</p>
-      <p class="hint swipe-hint" id="swipeHint" hidden>Tap a friend for more, or swipe left to share your location, edit or remove them.</p>
       </div>
     </div>
 
@@ -506,7 +505,7 @@
 
   <div class="spage" id="setNews" data-title="What's new" hidden>
     <div class="list plain tips">
-      <div class="lrow"><span class="round"><i class="ic" data-ic="palette"></i></span><span class="row-text"><b>A new look</b><small>Your friends come first: tap a face on Home to send. Softer colours, a page that fits your screen and no longer zooms by accident, and settings under You.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="palette"></i></span><span class="row-text"><b>A new look</b><small>Your friends come first: tap Send next to a name. Softer colours, a page that fits your screen and no longer zooms by accident, and settings under You.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share your location until you stop</b><small>Or for 15 minutes, 1 hour or 8 hours. Your friend follows you on a live map, and gets a notification when you start if theirs are on. The green bar at the top stops it, for one friend or everyone.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="userplus"></i></span><span class="row-text"><b>Add a friend by Drop ID or link</b><small>In Add a friend, type their Drop ID or paste their link. Searching by ID works while you both have Drop open.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="wifi"></i></span><span class="row-text"><b>Send to everyone nearby</b><small>Pick your files once and send them to all the people on your Wi-Fi, or tick just some of them.</small></span></div>

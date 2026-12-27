@@ -116,14 +116,13 @@ select { height:40px; border-radius:999px; border:0; background:var(--card-2); c
 .setup .big { font-size:30px; font-weight:720; letter-spacing:-.025em; line-height:1.12; text-wrap:balance; }
 .setup-mark { border-radius:18px; margin-bottom:10px; }
 
-/* ---------------------------------------------------------------- home: the hero, the people you send to */
+/* ---------------------------------------------------------------- home: no friends yet, how to start */
 .hero { position:relative; overflow:hidden; padding:24px 22px 22px; border-radius:var(--r-xl); background:var(--card); }
 .hero h2 { font-size:28px; line-height:1.12; font-weight:720; letter-spacing:-.025em; text-wrap:balance; }
 .hero > p { margin-top:8px; font-size:15px; line-height:1.45; color:var(--muted); }
-.hero-acts { display:grid; grid-template-columns:3fr 2fr; gap:10px; margin-top:22px; }
+.hero-acts { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:22px; }
 .hero-act { display:flex; align-items:center; justify-content:center; gap:8px; min-width:0; height:52px; padding:0 14px; border:0; border-radius:999px;
   background:var(--card-2); color:var(--ink); font-size:15.5px; font-weight:650; white-space:nowrap; cursor:pointer; transition:transform .12s; }
-#heroStart { grid-template-columns:1fr 1fr; } #heroStart[hidden], #heroActs[hidden] { display:none; }
 .hero-act .ic { width:20px; height:20px; }
 .hero-act.main { background:var(--fill); color:var(--fill-ink); }
 .hero-act:active { transform:scale(.97); }
@@ -133,6 +132,8 @@ select { height:40px; border-radius:999px; border:0; background:var(--card-2); c
 .reqcard { display:grid; gap:14px; }
 .rq-head { display:flex; align-items:center; gap:14px; }
 
+.scan-row { display:flex; align-items:center; gap:14px; padding:14px 18px; }
+
 /* needs an answer */
 .needs { display:flex; align-items:center; gap:14px; padding:16px 18px; background:var(--accent-soft); }
 .needs .round { background:var(--fill); color:var(--fill-ink); }
@@ -141,17 +142,14 @@ select { height:40px; border-radius:999px; border:0; background:var(--card-2); c
 .row-text small { color:var(--muted); font-size:13.5px; line-height:1.4; }
 .row-text small.ok { color:var(--ok); }
 
-/* faces to tap: people in the hero, and those nearby */
-.quick { display:flex; gap:14px; overflow-x:auto; margin:18px -22px 0; padding:4px 22px; scroll-snap-type:x proximity; scroll-padding:22px; scrollbar-width:none; }
+/* faces to tap: people nearby */
+.quick { display:flex; gap:14px; overflow-x:auto; margin:8px -18px 0; padding:4px 18px; scroll-snap-type:x proximity; scroll-padding:18px; scrollbar-width:none; }
 .quick[hidden] { display:none; }
 .quick::-webkit-scrollbar { display:none; }
 .q-item { flex:none; width:68px; display:grid; justify-items:center; gap:8px; border:0; background:none; cursor:pointer; padding:0;
   scroll-snap-align:start; transition:transform .12s; }
 .q-item .avatar { width:64px; height:64px; font-size:25px; }
 .q-item > span:last-child { max-width:72px; font-size:13px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.hero .q-item .avatar.online::after { width:15px; height:15px; box-shadow:0 0 0 3px var(--card); }
-.hero .q-item > span:last-child { color:var(--ink); font-weight:550; }
-.hero .q-item.add .avatar { background:var(--accent-soft); color:var(--accent); }
 .q-item .avatar .ic { width:27px; height:27px; }
 
 /* for you: a card with an icon, like a gentle suggestion */
@@ -404,7 +402,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
   .tabpanel.two { grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); align-items:start; gap:24px; }
   .tabpanel.two > .col { display:grid; grid-template-columns:minmax(0, 1fr); gap:16px; align-content:start; min-width:0; }
   .hero { padding:30px 30px 28px; } .hero h2 { font-size:34px; }
-  .quick { display:grid; grid-template-columns:repeat(auto-fill, 68px); overflow:visible; margin:22px 0 0; padding:0; gap:18px 8px; }
+  .quick { flex-wrap:wrap; overflow:visible; margin:8px 0 0; padding:0; }
   .friends-head { margin-top:0; }
 }
 .sheet .iconbtn:focus:not(:focus-visible) { outline:none; }
@@ -452,8 +450,7 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .x-safety b { text-wrap:balance; font:600 18px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing:.06em; }
 #xInWait:empty { display:none; }
 .avatar.near { background:var(--blue-soft); color:var(--blue); }
-.nearcard { padding:14px 18px 18px; } .nearcard .quick { margin-inline:-18px; margin-top:8px; padding-inline:18px; }
-@media (min-width:1000px) { .nearcard .quick { margin-inline:0; padding-inline:0; } }
+.nearcard { padding:14px 18px 18px; }
 .near-head { display:flex; align-items:center; justify-content:space-between; }
 .near-refresh { border:0; background:none; color:var(--muted); width:40px; height:40px; margin-right:-8px; display:grid; place-items:center; border-radius:50%; cursor:pointer; }
 .near-refresh .ic { width:18px; height:18px; }
@@ -741,8 +738,6 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .app-page ol { width:100%; margin:0 0 4px; padding:20px 22px 20px 40px; text-align:left; }
 .app-page li + li { margin-top:12px; }
 .app-page .hint { width:100%; padding:0 4px; margin:12px 0 0; text-align:left; }
-/* a suggestion is the last thing on a phone's Home, after the friends */
-@media (max-width:999px) { #tab-home #forYou { order:1; } }
 #keyWritten { min-height:44px; }
 /* the smallest phones: short lines instead of cut ones */
 @media (max-width:370px) {
