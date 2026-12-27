@@ -216,7 +216,7 @@
     <button class="iconbtn" id="bellClose" aria-label="Close">×</button>
   </div>
   <ul class="notices" id="bellList"></ul>
-  <p class="empty bell-empty" id="bellEmpty">You're all caught up. Files, requests and reactions from friends show up here.</p>
+  <p class="empty bell-empty" id="bellEmpty">You're all caught up. Files, requests, reactions, shared locations and new logins show up here.</p>
   <p class="hint center" id="bellHint" hidden>Slide one off to delete it.</p>
 </dialog>
 
@@ -387,6 +387,7 @@
       <button class="lrow" data-page="setKey" type="button"><i class="ic" data-ic="lock"></i><span class="row-text"><b>Backup</b><small id="keySub"></small></span></button>
       <button class="lrow" data-page="setLogins" type="button"><i class="ic" data-ic="phone"></i><span class="row-text"><b>Where you're logged in</b><small id="loginsSub">This device</small></span></button>
       <button class="lrow" data-page="setStorage" type="button"><i class="ic" data-ic="box"></i><span class="row-text"><b>Storage</b><small id="storageSub"></small></span></button>
+      <button class="lrow" data-page="setNews" type="button"><i class="ic" data-ic="spark"></i><span class="row-text"><b>What's new</b><small>The latest changes to Drop</small></span></button>
       <button class="lrow" data-page="setHow" type="button"><i class="ic" data-ic="book"></i><span class="row-text"><b>How Drop works</b><small>Sending, hotspot, folders, privacy</small></span></button>
     </div>
   </div>
@@ -447,7 +448,7 @@
         <button class="btn small" id="notifyBtn" type="button">Turn on</button>
       </div>
     </div>
-    <p class="hint">A ping only carries a friend's id and how many files. Their name comes from your own friends list, on this device.</p>
+    <p class="hint">A ping only carries a friend's id, what it's about and how many files. Never a file name or a place. Their name comes from your own friends list, on this device.</p>
   </div>
 
   <div class="spage" id="setFiles" data-title="Received files" hidden>
@@ -505,14 +506,27 @@
     </div>
   </div>
 
+  <div class="spage" id="setNews" data-title="What's new" hidden>
+    <div class="list plain tips">
+      <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share your location until you stop</b><small>Or for 15 minutes, 1 hour or 8 hours. Your friend follows you on a live map. If their Drop is closed and notifications are on, they get one when you start.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="userplus"></i></span><span class="row-text"><b>Add a friend by Drop ID or link</b><small>In Add a friend, type their Drop ID or paste their link. Searching by ID works while you both have Drop open.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="wifi"></i></span><span class="row-text"><b>Send to everyone nearby</b><small>Pick your files once and send them to all the people on your Wi-Fi, or tick just some of them.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="phone"></i></span><span class="row-text"><b>Where you're logged in</b><small>See every device using your Drop and log one out, in Settings. The bell tells you when there's a new login.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="bell"></i></span><span class="row-text"><b>The bell</b><small>What happened lately, kept on this device only. Slide one off to delete it.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="scan"></i></span><span class="row-text"><b>Quicker scanning</b><small>Hold your phone over a page: Drop finds the edges and takes the picture by itself.</small></span></div>
+      <a class="lrow" id="newsApp" href="/app" hidden><span class="round"><i class="ic" data-ic="down"></i></span><span class="row-text"><b>Drop for Android</b><small>An app of its own. Transfers and location sharing keep going with Drop closed. Tap to get it.</small></span></a>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="image"></i></span><span class="row-text"><b>Drop's own camera is gone</b><small>Your phone's camera takes better photos. Take them there, then pick them in Drop.</small></span></div>
+    </div>
+  </div>
+
   <div class="spage" id="setHow" data-title="How Drop works" hidden>
     <div class="list plain tips">
-      <div class="lrow"><span class="round"><i class="ic" data-ic="send"></i></span><span class="row-text"><b>Both devices need Drop open</b><small>While sending, with the screen on. With notifications on, a friend gets pinged when you send and their Drop is closed.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="send"></i></span><span class="row-text"><b>Both devices need Drop open</b><small>While sending, with the screen on. The Drop app for Android keeps going in the background. With notifications on, a friend gets pinged when you send and their Drop is closed.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="wifi"></i></span><span class="row-text"><b>Next to each other?</b><small>Turn on Personal Hotspot on one phone and join it on the other: fastest, and it uses no mobile data. Far apart, any internet connection works.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="folder"></i></span><span class="row-text"><b>Folders</b><small>On iPhone, zip it first in the Files app (long-press → Compress), then send the zip. On a laptop, drag the folder onto Drop.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="shield"></i></span><span class="row-text"><b>Private</b><small>Files go straight from phone to phone, encrypted, and are checked on arrival. Nothing is stored on a server, unless you choose <i>Send now</i> for a friend who isn’t on Drop.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="clock"></i></span><span class="row-text"><b>Friend not on Drop? Send now anyway</b><small>Tap <i>Send now</i> and close Drop: they get the files when they’re back. Your phone encrypts them first, so Drop’s server holds only copies it can’t read. They’re deleted once your friend’s Drop collects and checks them, or after 7 days. Up to 1 GB at a time.</small></span></div>
-      <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share my location</b><small>Swipe a friend (or open them) and choose 15 minutes, 1 hour, 8 hours or until you stop. Only they see it, encrypted, until the time runs out or you tap Stop. They watch you move on a live map. It only updates while Drop is open on screen (Drop keeps the screen on); they see when it's paused. The map pictures come from OpenStreetMap, which sees the area viewed but not who is sharing.</small></span></div>
+      <div class="lrow"><span class="round"><i class="ic" data-ic="pin"></i></span><span class="row-text"><b>Share my location</b><small>Swipe a friend (or open them) and choose 15 minutes, 1 hour, 8 hours or until you stop. Only they see it, encrypted, until the time runs out or you tap Stop. They watch you move on a live map. With notifications on, they hear about it even with Drop closed. In a browser it only updates while Drop is open on screen (Drop keeps the screen on), and they see when it's paused. The Drop app for Android keeps going with Drop closed. The map pictures come from OpenStreetMap, which sees the area viewed but not who is sharing.</small></span></div>
       <div class="lrow"><span class="round"><i class="ic" data-ic="qr"></i></span><span class="row-text"><b>Safety code</b><small>Tap a friend's avatar and compare the code with theirs. The same numbers mean nobody got between you when you paired.</small></span></div>
     </div>
   </div>

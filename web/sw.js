@@ -1,6 +1,6 @@
 // Drop service worker: opens instantly (and offline), lets Drop be installed, shows notifications
 // ("Chirag wants to send you 3 files"), streams saved files on laptops, and receives Share -> Drop.
-const CACHE = 'phone-drop-v44';
+const CACHE = 'phone-drop-v45';
 const SHELL = ['/', '/drop.js', '/drop.css', '/theme-boot.js', '/store-worker.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
   '/vendor/mqtt-lite-1.0.js', '/vendor/qrcode-1.4.4.min.js', '/vendor/jsQR-1.4.0.js'];
@@ -70,9 +70,11 @@ self.addEventListener('push', e => {
       : d.k === 'ready' ? `${name} opened Drop and is ready for the ${what} you queued. Tap to send them now.`
       : d.k === 'react' ? `${name} reacted to the files you sent. Tap to see.`
       : d.k === 'ask' ? `${name} is asking you for some files. Tap to choose them.`
-      : `${name} wants to send you ${what}. Tap to open Drop.`;
+      : d.k === 'loc' ? `${name} is sharing their location with you. Tap to see it.`
+      : !d.k || d.k === 'files' ? `${name} wants to send you ${what}. Tap to open Drop.`
+      : `${name} has something for you. Tap to open Drop.`; // a kind newer than this version
     await self.registration.showNotification('Drop', {
-      body, tag: 'drop-' + (d.from || 'x'), renotify: true,
+      body, tag: (d.k === 'loc' ? 'drop-loc-' : 'drop-') + (d.from || 'x'), renotify: true, // a location never replaces files on offer
       icon: '/icons/icon-192.png', badge: '/icons/favicon-32.png', data: { url: '/' },
     });
   })());

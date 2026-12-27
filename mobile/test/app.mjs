@@ -117,6 +117,8 @@ try {
     await pc.run(`__drop.send('${me.id}', [new File(['x'], 'later.txt')]); return 1`);
     await until('the notification', () => /Asha wants to send you 1 file/.test(notes()), 60000).catch(e => { throw new Error(e.message + '; pings: ' + pings.join(' ')); });
     sh('cmd statusbar expand-notifications'); await W(1500); shot('notification'); sh('cmd statusbar collapse'); ok('with Drop closed, a friend sending something shows a notification with their name');
+    await pc.run(`const f = __drop.friends()['${me.id}']; if (!f.push.loc) throw new Error('the app does not say it knows location pings'); await fetch('/api/ping', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sub: f.push, from: __drop.me().id, count: 0, kind: 'loc' }) }); return 1`);
+    await until('the location notification', () => /Asha is sharing their location with you/.test(notes()), 60000); assert.ok(/Asha wants to send you 1 file/.test(notes()), 'the files notification stays'); ok('and so does a friend sharing their location, next to it');
   });
 
   await part('a new app', async () => {

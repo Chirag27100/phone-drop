@@ -70,9 +70,11 @@ public final class Push extends PushService {
         case "ready": body = name + " opened Drop and is ready for the " + what + " you queued. Tap to send them now."; break;
         case "react": body = name + " reacted to the files you sent. Tap to see."; break;
         case "ask": body = name + " is asking you for some files. Tap to choose them."; break;
-        default: body = name + " wants to send you " + what + ". Tap to open Drop.";
+        case "loc": body = name + " is sharing their location with you. Tap to see it."; break;
+        case "": case "files": body = name + " wants to send you " + what + ". Tap to open Drop."; break;
+        default: body = name + " has something for you. Tap to open Drop."; // a kind newer than this app
       }
-      h.post(() -> show(this, "Drop", body, "drop-" + from));
+      h.post(() -> show(this, "Drop", body, (d.optString("k").equals("loc") ? "drop-loc-" : "drop-") + from));
     } catch (JSONException e) { /* not one of ours */ }
   }
 

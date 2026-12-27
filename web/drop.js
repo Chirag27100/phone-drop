@@ -351,10 +351,18 @@ function checkLogin(force = false) {
       }
       if (vault !== v) return false;
       logins = list; loginsErr = ''; loginsAt = Date.now(); loginsSkew = r.now - Date.now();
+      noticeLogins(list);
       return true;
     } catch (e) { loginsErr = navigator.onLine === false ? "You're offline, so this list may be out of date." : "Couldn't load your logins. Try again in a moment."; return false; }
   })();
   return loginsBusy.finally(() => { loginsBusy = null; renderLogins(); if (vault !== v) checkLogin(true); });
+}
+// Somewhere new is logged in as us: say so in the bell. The first list seen here is only remembered.
+function noticeLogins(list) {
+  const was = pref('loginsSeen', null), sids = list.map(l => l.sid);
+  if (was && was.id === me.id) for (const l of list) if (l.sid !== login.sid && !was.sids.includes(l.sid))
+    notice('login-' + l.sid, '', 'phone', `${l.br ? `${l.dev} \u00b7 ${l.br}` : l.dev}. Not you? Tap to log it out.`, 'set:setLogins', 'New login to your Drop');
+  setPref('loginsSeen', { id: me.id, sids });
 }
 // Logged out from another device: wipe this browser. Another tab may have done that already (or moved
 // to a new passkey), so look at what's stored now and wipe only if it's still the login that ended.
@@ -641,7 +649,8 @@ async function onRelay(payload) {
       if (!f.confirmed && f.hello && f.hello.near) { delete friends[f.id]; await saveFriends(); toast(`${f.name} didn't add you as a friend.`); }
       break;
     case 'welcome':
-      if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); leavePushAddress(); }
+      if (!f.confirmed) { f.confirmed = true; delete f.hello; await saveFriends(); toast(`${f.name} added as a friend.`); leavePushAddress();
+        notice('friend-' + msg.mid, f.id, 'userplus', 'Is now your friend', 'home', nameOf(f)); }
       break;
     case 'here': signal(f, { t: 'hereAck', name: me.name }); retryWaiting(f.id); break;
     case 'hereAck': retryWaiting(f.id); break;
@@ -974,11 +983,12 @@ function setState(x, s, note = '') {
 const appHere = () => (window.__app ? __app.version : isAndroid && locApp() ? 1 : 0); // 1: the first app, which opened Drop in Chrome
 async function appUpdate() {
   const here = appHere(); if (!here) return;
-  let v = 0;
-  try { v = Number((await (await fetch('/android.json', { cache: 'no-store' })).json()).version) || 0; } catch (e) { return; }
+  let v = 0, news = '';
+  try { const o = await (await fetch('/android.json', { cache: 'no-store' })).json(); v = Number(o.version) || 0; news = String(o.news || '').slice(0, 300); } catch (e) { return; }
   if (v <= here || Date.now() - pref('appAsked', 0) < 24 * 3600e3 || document.querySelector('dialog[open]')) return;
   if (here === 1) $('appText').textContent = 'The new Drop app runs by itself, without Chrome. ' + (backedUp() ? 'After updating, tap \u201cI already use Drop\u201d and pick your passkey: your friends come with you.'
     : 'First turn on backup in Settings here, or your friends won\u2019t come with you. Then update.') + ' Save any received files you want to keep before you do.';
+  else if (news) $('appText').textContent = `${news} You download it from Drop\u2019s website and install it over this one. Don\u2019t uninstall this one first: your friends and files stay.`;
   const d = $('appSheet'); if (d.showModal) d.showModal(); else d.setAttribute('open', '');
 }
 for (const id of ['appLater', 'appClose', 'appUpdate']) $(id).addEventListener('click', () => {
@@ -1598,7 +1608,7 @@ const standalone = () => matchMedia('(display-mode: standalone)').matches || nav
 function validPush(p) {
   if (!p || typeof p.endpoint !== 'string' || !p.endpoint.startsWith('https://') || p.endpoint.length > 1000) return null;
   if (!p.keys || typeof p.keys.p256dh !== 'string' || typeof p.keys.auth !== 'string') return null;
-  return { endpoint: p.endpoint, keys: { p256dh: p.keys.p256dh.slice(0, 200), auth: p.keys.auth.slice(0, 100) } };
+  return { endpoint: p.endpoint, keys: { p256dh: p.keys.p256dh.slice(0, 200), auth: p.keys.auth.slice(0, 100) }, ...(p.loc ? { loc: 1 } : {}) };
 }
 async function ping(sub, from, count, kind = 'files') {
   try {
@@ -1635,6 +1645,7 @@ async function refreshPush() {
     }
     myPush = sub ? validPush(sub.toJSON()) : null;
     if (!myPush) throw new Error('The browser returned an empty push address.');
+    if (!window.__app || __app.version >= 4) myPush.loc = 1; // this device has words for "is sharing their location" (older apps would say "files")
   } catch (e) { myPush = null; pushError = e; }
   renderPush();
   leavePushAddress();
@@ -1672,7 +1683,7 @@ function renderPush() {
   card.hidden = false; btn.hidden = false;
   if (!pushSupported()) {
     if (isIOS && !standalone()) {
-      text.textContent = 'To be pinged when friends send you files, add Drop to your Home Screen (Share → Add to Home Screen) and open it from there.';
+      text.textContent = 'To hear from friends when Drop is closed, add Drop to your Home Screen (Share → Add to Home Screen) and open it from there.';
       btn.hidden = true;
     } else card.hidden = true;
     return;
@@ -1681,13 +1692,13 @@ function renderPush() {
     text.textContent = 'Blocked. Allow notifications for this site in your browser or phone settings to be pinged.';
     btn.hidden = true;
   } else if (Notification.permission === 'granted' && myPush) {
-    text.textContent = 'On. Friends can ping you when they send files, even when Drop is closed.';
+    text.textContent = 'On. You hear from friends even when Drop is closed: files, requests, reactions and shared locations.';
     btn.textContent = 'Test';
   } else if (Notification.permission === 'granted' && pushError) {
     text.textContent = "Couldn't turn on: " + pushHelp(pushError);
     btn.textContent = 'Try again';
   } else {
-    text.textContent = 'Get pinged when a friend sends you files, even when Drop is closed.';
+    text.textContent = 'Hear from friends even when Drop is closed: files, requests, reactions and shared locations.';
     btn.textContent = 'Turn on';
   }
 }
@@ -2624,9 +2635,9 @@ function renderForYou(fs) {
   // Only while notifications are off: not yet allowed, or blocked. Once allowed, Home stays quiet
   // (a push address that failed to register is explained in Settings → Notifications instead).
   if (pushSupported() && Notification.permission === 'default')
-    items.push({ id: 'notify', icon: 'bell', round: 'accent', title: 'Turn on notifications', sub: 'Get pinged when a friend sends you files, even with Drop closed.', cta: 'Turn on', fn: () => $('notifyBtn').click() });
+    items.push({ id: 'notify', icon: 'bell', round: 'accent', title: 'Turn on notifications', sub: 'Know when a friend sends files or shares their location, even with Drop closed.', cta: 'Turn on', fn: () => $('notifyBtn').click() });
   else if (pushSupported() && Notification.permission === 'denied')
-    items.push({ id: 'notifyOff', icon: 'bell', round: 'accent', title: 'Notifications are off', sub: 'You won\u2019t be pinged when friends send files. Allow notifications for Drop in your phone or browser settings.', cta: 'How', fn: () => { openSettings(); setPage('setNotify'); } });
+    items.push({ id: 'notifyOff', icon: 'bell', round: 'accent', title: 'Notifications are off', sub: 'You won\u2019t know when friends send files or share their location. Allow notifications for Drop in your phone or browser settings.', cta: 'How', fn: () => { openSettings(); setPage('setNotify'); } });
   if (!standalone()) items.push({ id: 'install', icon: 'phone', round: 'blue', title: 'Put Drop on your home screen',
     sub: isIOS ? 'Tap Share, then Add to Home Screen. It opens like an app and keeps your files safe.' : 'It opens like an app and keeps your friends and files safe.',
     cta: installEvt ? 'Install' : '', fn: installEvt ? async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch (e) {} installEvt = null; fySig = ''; renderHome(); } : null });
@@ -5324,6 +5335,7 @@ async function start() {
     $('unsupported').hidden = false; return;
   }
   await loadMe();
+  let fresh = false; // someone who just started with Drop
   if (!me) {
     $('setup').hidden = false;
     if (inAppBrowser()) { // a user made here would be lost: open Drop in the phone's own browser instead
@@ -5379,10 +5391,12 @@ async function start() {
       });
     });
     $('setup').hidden = true;
+    fresh = !!made;
     if (!made) toast(`Welcome back, ${me.name}. Your friends are here.`);
     else if (made === 'none') toast('Backup is off for now. Turn it on in Settings so you never lose your friends.');
   }
   $('main').hidden = false; $('tabs').hidden = false;
+  noticeNews(fresh);
   loadHist();
   if (!(await store.usable())) toast("This browser can't keep received files (private window?). You can still send.");
   askPersist();
@@ -5669,6 +5683,11 @@ function locTick() {
   }
   locBanner();
 }
+// Their Drop is closed: a notification that we started (only to devices that have words for it)
+function locPing(f) {
+  if (online(f.id) || !f.push || !f.push.loc) return;
+  ping(f.push, me.id, 0, 'loc').then(r => { if (r.gone) { delete f.push; saveFriends(); } });
+}
 // Start sharing with a friend (only from a tap: the browser asks for location permission now)
 function locStart(f, dur) {
   if (f && f.confirmed && !f.temp && locApp()) { locAppStart(f, dur); return; }
@@ -5682,6 +5701,7 @@ function locStart(f, dur) {
     locKeep();
     if (p) locOnFix(p); else locSend(f.id); // "started", position to follow
     locWatchOn(); locBanner(); renderLocFriend();
+    if (!old) locPing(f);
     toast(`${nameOf(f)} can see your location ${dur === Infinity ? 'until you stop it' : 'for ' + LOC.left(Math.min(dur, LOC.MAX_DUR)).replace(' left', '')}. Keep Drop open.`);
   };
   navigator.geolocation.getCurrentPosition(go, e => {
@@ -5817,6 +5837,7 @@ async function locAppStart(f, dur) {
   locShares.set(f.id, { sid, until, sent: null, noteAt: 0, startAt: now, app: true, appUntil: !ever ? until : locAppEver() ? LOC.EVER : now + LOC.MAX_DUR });
   locNoteFor(f.id); // remember to clear their note afterwards
   locKeep(); locWatchOn(); locBanner(); renderLocFriend();
+  if (!old) locPing(f);
   locAppOpen({ a: 'start', shares: [{ sid, until: ever ? now + LOC.MAX_DUR : until, ...(ever ? { ever } : {}), key, to: f.id, name: nameOf(f) }] });
 }
 let locAppOff = null; // several at once go in one link
@@ -6078,6 +6099,15 @@ async function noticeDrop(key, forGood = false) {
   noticesSave(); renderBell();
   if (!forGood && $('bellSheet').open) renderNotices();
 }
+// After an update with something to tell (raise NEWS, and rewrite the page setNews in index.html):
+// one entry in the bell, once. Never a pop-up, and not for someone who just started with Drop.
+const NEWS = 45;
+function noticeNews(fresh) {
+  $('newsApp').hidden = !isAndroid || !!window.__app; // Android, in a browser: the app is worth knowing about
+  if (pref('news', 0) >= NEWS) return;
+  setPref('news', NEWS);
+  if (!fresh) notice('news-' + NEWS, '', 'spark', 'Location until you stop, add friends by Drop ID, send to everyone nearby, and more.', 'set:setNews', 'What\u2019s new in Drop');
+}
 // A transfer changed state (setState): offered, then how it ended
 function noticeXfer(x) {
   if (manyHidden(x)) return; // sent to everyone nearby: one entry for the whole batch (manyStep)
@@ -6105,7 +6135,7 @@ function renderNotices() {
     t.append(el('b', '', n.who), el('small', '', n.text), el('small', 'n-time', LOC.ago(Date.now() - n.at)));
     const r = el('span', 'round'); r.append(icon(n.ic));
     main.append(r, t);
-    main.addEventListener('click', () => { $('bellSheet').close(); showTab(n.go); });
+    main.addEventListener('click', () => { $('bellSheet').close(); if (n.go.startsWith('set:')) { openSettings(); setPage(n.go.slice(4)); } else showTab(n.go); });
     const x = el('button', 'fy-x', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', `Delete: ${n.who}, ${n.text}`);
     const off = dir => {
       if (li.classList.contains('off')) return;

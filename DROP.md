@@ -566,7 +566,14 @@ a safety code.
 ### 9.6 Notifications and the bell
 - **Notifications** wake a friend whose Drop is closed. The push contains an id, a count and a type. The friend's own
   device fills in the name.
-- **The bell** lists recent events on this device only. It holds up to 60 entries for up to 30 days.
+- A push is sent for files on offer, a paused transfer, queued files, a reaction, a request for files, and the start of a
+  shared location. The words live in `web/sw.js` and `Push.java`, and `tools/test-notify.mjs` checks they match.
+- The location push goes only to devices that have words for it: their push address is marked `loc`. It says nothing
+  about where anyone is, but the server can tell that a location share began.
+- **The bell** lists recent events on this device only. It holds up to 60 entries for up to 30 days. It also tells about
+  a new login, a friend who accepted, and what's new in Drop.
+- **What's new** appears once per update, in the bell only, never as a pop-up. For an update worth telling about: raise
+  `NEWS` in `drop.js` to the cache version, and rewrite the entry's text and the page `setNews` in `index.html`.
 
 ### 9.7 App lock
 Face ID, fingerprint or a PIN. It locks again after more than a minute away. It hides the screen from someone holding
@@ -672,9 +679,10 @@ to keep Drop open, and location pauses when you leave. Only a native app could c
 |---|---|
 | `node tools/test-camera.mjs` | Finding pages in made-up photos, reading Drop codes from pictures |
 | `node tools/test-many.mjs` | Pacing and progress when sending to everyone nearby (13 tests) |
-| `node tools/test-location.mjs` | When to send a position and what to accept (13 checks) |
+| `node tools/test-location.mjs` | When to send a position and what to accept (14 checks) |
+| `node tools/test-notify.mjs` | The words of every notification, in the browser and the Android app |
 
-All three passed on v37.
+All passed on v45.
 
 **Not covered**
 
@@ -914,7 +922,9 @@ complaints.
 | 26 Dec | `3ab1930` | Cache version v36 |
 | 26 Dec | `aa6c47e` | Selfies saved as previewed, this book added, v37 |
 | 26 Dec | `a1a6cb8` | Drop's camera removed, v43 |
-| 27 Dec | (this one) | Share location until stopped, v44, Android app 3 |
+| 27 Dec | `6318cf1` | Share location until stopped, v44, Android app 3 |
+| 27 Dec | `02d9e6c` | Android app 3 offered in the apps |
+| 27 Dec | (this one) | Notifications match the new features, What's new, v45, Android app 4 |
 
 ---
 

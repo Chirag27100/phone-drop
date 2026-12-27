@@ -15,12 +15,12 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
 - **Receive:** Save to Photos (iPhone), Save to Gallery (Android) or Download / Save to folder (laptop). Received files
   stay listed after a reload until you save and clear them.
 - **Both devices need Drop open** during a transfer. With notifications on, a friend is pinged when you send and
-  their Drop is closed, and when a transfer pauses because one of you left Drop.
+  their Drop is closed, when a transfer pauses because one of you left Drop, and when you start sharing your location.
 - **Send and forget:** if a friend isn't on Drop, tap *Send now* on the waiting transfer and close Drop. The files are
   uploaded encrypted to Drop's server; their Drop collects and checks them the next time it opens. Up to 1 GB per send.
 - **Scan a document:** aim at the page; its edges are found on the phone and the photo is taken once it holds still.
   Keep turning pages, then *Done* makes one PDF.
-- **Bell (top right):** what happened lately (files, asks, reactions, friend requests), kept on this device only. Slide one
+- **Bell (top right):** what happened lately (files, asks, reactions, friends, shared locations, new logins, what's new in Drop), kept on this device only. Slide one
   off to delete it.
 - **Fastest when together:** Personal Hotspot on one phone, the other joins it (no mobile data used).
 - **Share my location:** swipe a friend (or open them), *Share my location*, and pick 15 minutes, 1 hour, 8 hours or *Until I stop*.
@@ -33,7 +33,7 @@ encrypted copies you choose to leave for a friend who is offline (see *Send and 
   Transfers finish and your location keeps being shared with Drop closed, each with a notification; pings arrive through
   Android's push service. The location service gets one location-only key per share, never your identity. Changes to `web/`
   reach the app by themselves (bump `CACHE`). For a change in `mobile/android`: raise `appVersion` in `app/build.gradle` and
-  push; once `mobile.yml` has tested, signed and published it, set the same number in `web/android.json`, and the apps out there
+  push; once `mobile.yml` has tested, signed and published it, set the same number in `web/android.json` (with one line of `news` about it), and the apps out there
   offer the update. The signing key is in the repository's secrets, never in the code. `mobile/ios` is on hold.
 
 ## Security
