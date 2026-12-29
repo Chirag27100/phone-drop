@@ -119,6 +119,9 @@ A working guide for anyone, human or AI, who continues this project.
 
 ### Design
 - Calm, clean and centred, on phones and laptops.
+- **Fit the real screen of every device, every time.** No blank strip, nothing cut off, nothing sideways. The owner asked
+  for this as a standing rule; [section 5.6](#56-fitting-every-screen) says how to check it before each release.
+- Nothing is shown twice, and no bright purple.
 - Short, friendly, plain-English text. No technical words in the app.
 - Rounded cards, line icons, light and dark themes.
 - Movement that follows the finger: swipe between tabs, swipe a row for actions, drag a sheet down to close it.
@@ -225,7 +228,8 @@ Two planned features, offline QR and view-once photos, were not built. Their bra
 1. **Request.** Usually a screenshot or one sentence about what's wrong or wanted.
 2. **Find the cause.** Read the code and history before changing anything.
 3. **Change it.** Edit the files in `web/` or `netlify/functions/` directly.
-4. **Test it.** Syntax checks, the test scripts in `tools/`, and simulations of the changed part.
+4. **Test it.** Syntax checks, the test scripts in `tools/`, and simulations of the changed part. If the page changed,
+   check that it [fits every screen](#56-fitting-every-screen).
 5. **Raise the cache version** in `web/sw.js`.
 6. **Wait for approval,** then commit with a message that explains why.
 7. **Push to `main`.** Netlify publishes it automatically.
@@ -264,6 +268,31 @@ There is nothing to compile. `package.json` only lists libraries for the server 
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | `node tools/setup-push.mjs` | Notifications |
 | `NEAR_SECRET` | Set in Netlify (a random secret) | People nearby |
 | `TURN_KEY_ID`, `TURN_API_TOKEN` | `node tools/setup-turn.mjs` | The relay for difficult networks |
+
+### 5.6 Fitting every screen
+Drop must fill the screen of whatever device it is on. Do this for **every** change to the page, not only when someone
+reports a problem.
+
+**The iPhone trap.** Opened from the home screen, an iPhone can tell a web app that its screen is shorter than it is, by
+the height of the clock area (47 to 62 points). Everything fixed to the bottom then floats above a black strip. Safari
+tabs, Android, laptops and test browsers never show it, so it is easy to miss (WebKit bugs 254868, 301994 and 313800).
+Two things together deal with it:
+- `web/drop.css` asks for the full height (`.ios-app`). Some iOS versions then stretch the app by themselves.
+- `web/theme-boot.js` measures what is still missing, at each opening, turn and resize, and puts it in `--gap`.
+  It is 0 on every other device, and becomes 0 by itself once Apple fixes the bug.
+
+**The rules in `drop.css`:**
+- Anything fixed to the bottom edge uses `bottom:calc(-1 * var(--gap))`, never `bottom:0` or `inset:0`.
+- Anything as tall as the screen uses `var(--app-h)`, never `100vh` or `100dvh`.
+- Leave room for the clock and the home bar with `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)`.
+- Text boxes are at least 16px, or an iPhone zooms in when one is tapped.
+
+**The check before each release:**
+1. Run `node tools/test-fit.mjs`. It fails if a rule above is broken, or if any iPhone size comes out short.
+2. Look at every page and sheet at these sizes, in light and dark: 320, 360, 375, 390, 402, 412, 430 and 440 wide, a phone
+   held sideways, a tablet (820 x 1180), and laptops (1280, 1366 and 1920 wide).
+3. Look for blank strips, cut-off or overlapping things, sideways scrolling, and buttons under the home bar.
+4. Ask for a look on a real iPhone, opened from the home screen. No test browser can stand in for that.
 
 ---
 
@@ -311,7 +340,7 @@ There are three separate paths:
 | `web/drop.js` | The whole app, inside one closed function so nothing leaks out |
 | `web/store-worker.js` | Writes arriving files to disk in the background |
 | `web/sw.js` | Offline copy, installing, notifications, large downloads and Android sharing |
-| `web/theme-boot.js` | Sets the theme before the first paint, so the screen doesn't flash |
+| `web/theme-boot.js` | Sets the theme before the first paint, and measures the real screen ([5.6](#56-fitting-every-screen)) |
 | `web/manifest.webmanifest` | Name, icons and share target for the installed app |
 | `web/vendor/` | Three libraries: MQTT, QR making and QR reading |
 | `netlify/functions/` | The server functions |
@@ -683,6 +712,7 @@ to keep Drop open, and location pauses when you leave. Only a native app could c
 | `node tools/test-many.mjs` | Pacing and progress when sending to everyone nearby (13 tests) |
 | `node tools/test-location.mjs` | When to send a position and what to accept (14 checks) |
 | `node tools/test-notify.mjs` | The words of every notification, in the browser and the Android app |
+| `node tools/test-fit.mjs` | Drop fills the screen of every iPhone size, and nothing in `drop.css` can stop short |
 
 All passed on v45.
 
@@ -932,7 +962,8 @@ complaints.
 | 27 Dec | `24be8fa` | The new look: friends first on Home, a solid bar with names, every page and sheet tidied, v47 |
 | 27 Dec | `5ffc88c` | The softer violet and neutral greys are back, no more big bright panel; no zooming, and the page fits every screen; how to stop the camera question; What's new, v48 |
 | 27 Dec | `637c18f` | A deep, dark purple instead of the bright one, v49 |
-| 27 Dec | (this one) | One friends list on Home, instead of faces and a list, v50 |
+| 27 Dec | `aa64e76` | One friends list on Home, instead of faces and a list, v50 |
+| 29 Dec | (this one) | Drop fills the whole iPhone screen, no black strip at the bottom; a check for every release, v51 |
 
 ---
 

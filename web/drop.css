@@ -29,6 +29,11 @@
 [hidden] { display:none !important; }
 /* fits the screen and stays there: no pinch or double-tap zoom, no sideways scrolling, no jump when a scrollbar comes */
 html { touch-action:pan-x pan-y; -webkit-text-size-adjust:100%; text-size-adjust:100%; overflow-x:hidden; scrollbar-gutter:stable; }
+/* the real screen, on every device: theme-boot.js measures what an iPhone leaves out (--gap). Anything that touches
+   the bottom edge uses --gap, and anything as tall as the screen uses --app-h; never a bare bottom:0 or 100dvh */
+:root { --gap:0px; --app-h:100vh; }
+@supports (height:100dvh) { :root { --app-h:calc(100dvh + var(--gap)); } }
+.ios-app { height:100vh; } .ios-app body { min-height:100vh; }
 html, body { margin:0; background:var(--bg); color:var(--ink);
   font:16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Inter, system-ui, sans-serif;
   -webkit-font-smoothing:antialiased; }
@@ -258,7 +263,7 @@ div.lrow { cursor:default; }
 .h-item.failed .h-meta, .h-item.declined .h-meta, .h-item.cancelled .h-meta { color:var(--bad); }
 
 /* ---------------------------------------------------------------- the bar: along the bottom, solid, every button named */
-.dock { position:fixed; left:0; right:0; bottom:0; z-index:10; display:grid; grid-template-columns:repeat(5, minmax(0, 84px)); justify-content:center; align-items:end;
+.dock { position:fixed; left:0; right:0; bottom:calc(-1 * var(--gap)); z-index:10; display:grid; grid-template-columns:repeat(5, minmax(0, 84px)); justify-content:center; align-items:end;
   padding:8px 6px max(8px, calc(env(safe-area-inset-bottom) - 4px)); background:var(--card); border-top:1px solid var(--line); }
 .dock[hidden] { display:none; }
 .dock button { position:relative; height:54px; border:0; background:none; display:grid; justify-items:center; align-content:space-between; padding:2px 0; cursor:pointer; color:var(--muted); transition:color .2s, transform .12s; }
@@ -280,7 +285,7 @@ div.lrow { cursor:default; }
 .sheet { width:min(480px, calc(100% - 24px)); max-height:90vh; overflow:auto; border:0; border-radius:var(--r-xl); padding:10px 20px 24px;
   background:var(--bg); color:var(--ink); box-shadow:0 24px 70px rgba(0,0,0,.35); overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:var(--faint) transparent; }
 .sheet[open] { animation:sheetIn .3s cubic-bezier(.2,.8,.2,1); }
-.sheet::backdrop { background:rgba(12,8,22,.62); }
+.sheet::backdrop { bottom:calc(-1 * var(--gap, 0px)); background:rgba(12,8,22,.62); }
 @keyframes sheetIn { from { transform:translateY(40px); opacity:0; } }
 .grab { width:38px; height:5px; border-radius:3px; background:var(--faint); opacity:.5; margin:0 auto 6px; }
 .sheet-head { position:sticky; top:-10px; z-index:3; display:flex; align-items:center; gap:12px; margin:0 -20px 10px; padding:6px 20px 10px;
@@ -301,10 +306,10 @@ div.lrow { cursor:default; }
   .sheet { width:100%; max-width:100%; margin:auto 0 0; border-radius:var(--r-xl) var(--r-xl) 0 0;
     padding-bottom:calc(24px + env(safe-area-inset-bottom));
     /* stop below the iPhone status bar (a Home Screen app draws under it) */
-    max-height:calc(100vh - env(safe-area-inset-top) - 14px); max-height:calc(100dvh - env(safe-area-inset-top) - 14px); }
+    bottom:calc(-1 * var(--gap)); max-height:calc(var(--app-h) - env(safe-area-inset-top) - 14px); }
   .sheet[open] { animation:sheetUp .34s cubic-bezier(.2,.8,.2,1); }
   @keyframes sheetUp { from { transform:translateY(100%); } }
-  .sheet.tall { height:calc(100vh - env(safe-area-inset-top) - 14px); height:calc(100dvh - env(safe-area-inset-top) - 14px); }
+  .sheet.tall { height:calc(var(--app-h) - env(safe-area-inset-top) - 14px); }
 }
 
 /* You and settings */
@@ -352,14 +357,14 @@ div.lrow { cursor:default; }
 .toast-text { min-width:0; }
 @keyframes toastIn { from { opacity:0; transform:translate(-50%, -24px) scale(.96); } }
 
-.scanner { position:fixed; inset:0; z-index:30; background:#000; }
+.scanner { position:fixed; inset:0 0 calc(-1 * var(--gap)); z-index:30; background:#000; }
 .scanner[hidden] { display:none; }
 .scanner video { width:100%; height:100%; object-fit:cover; }
 .scan-ui { position:absolute; left:0; right:0; bottom:0; padding:20px 20px calc(env(safe-area-inset-bottom) + 30px);
   display:grid; gap:14px; justify-items:center; text-align:center; color:#fff; background:linear-gradient(transparent, rgba(0,0,0,.8)); }
 .scan-ui .btn { min-width:170px; background:rgba(255,255,255,.18); color:#fff; }
 
-.lock { position:fixed; inset:0; z-index:50; display:grid; place-items:center; background:var(--bg); padding:24px; }
+.lock { position:fixed; inset:0 0 calc(-1 * var(--gap)); z-index:50; display:grid; place-items:center; background:var(--bg); padding:24px; }
 .lock[hidden] { display:none; }
 .lock-box { width:min(340px, 100%); display:grid; gap:16px; justify-items:center; text-align:center; }
 .lock-box img { width:80px; height:80px; border-radius:24px; }
@@ -411,10 +416,10 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 /* ---------------------------------------------------------------- viewer */
 .x-files li.can-view { cursor:pointer; }
 .x-files li.can-view .x-name { text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:3px; }
-.viewer { width:100vw; height:100vh; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0;
+.viewer { width:100vw; height:var(--app-h); max-width:none; max-height:none; margin:0; padding:0; border:0;
   background:#000; color:#fff; overflow:hidden; }
 .viewer[open] { display:grid; grid-template-rows:auto 1fr auto; animation:fade .2s ease; }
-.viewer::backdrop { background:#000; }
+.viewer::backdrop { bottom:calc(-1 * var(--gap, 0px)); background:#000; }
 .v-top { display:flex; align-items:center; gap:12px; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; z-index:2;
   background:linear-gradient(rgba(0,0,0,.6), transparent); }
 .v-btn { background:rgba(255,255,255,.14); color:#fff; }
@@ -467,9 +472,9 @@ body.dragging::after { content:"Drop files here to send"; position:fixed; inset:
 .near-note { display:block; margin-top:10px; color:var(--muted); font-size:13px; }
 
 /* ---------------------------------------------------------------- scanner */
-.scanner2 { width:100vw; height:100vh; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:#000; color:#fff; overflow:hidden; }
+.scanner2 { width:100vw; height:var(--app-h); max-width:none; max-height:none; margin:0; padding:0; border:0; background:#000; color:#fff; overflow:hidden; }
 .scanner2[open] { display:grid; grid-template-rows:auto 1fr auto; animation:fade .2s ease; }
-.scanner2::backdrop { background:#000; }
+.scanner2::backdrop { bottom:calc(-1 * var(--gap, 0px)); background:#000; }
 .s2-top { display:flex; align-items:center; gap:12px; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; }
 .s2-stage { position:relative; min-height:0; margin:0 12px; touch-action:none; }
 .s2-stage canvas { position:absolute; inset:0; width:100%; height:100%; }
