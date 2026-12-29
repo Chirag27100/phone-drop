@@ -230,7 +230,8 @@ Two planned features, offline QR and view-once photos, were not built. Their bra
 3. **Change it.** Edit the files in `web/` or `netlify/functions/` directly.
 4. **Test it.** Syntax checks, the test scripts in `tools/`, and simulations of the changed part. If the page changed,
    check that it [fits every screen](#56-fitting-every-screen).
-5. **Raise the cache version** in `web/sw.js`.
+5. **Raise the cache version** in `web/sw.js`, and `VERSION` in `web/drop.js` to the same number. This is what tells
+   people there is an update ([9.6](#96-notifications-and-the-bell)). `node tools/test-update.mjs` fails if they differ.
 6. **Wait for approval,** then commit with a message that explains why.
 7. **Push to `main`.** Netlify publishes it automatically.
 8. **Check the live site** serves the new version.
@@ -606,6 +607,15 @@ a safety code.
 - **What's new** appears once per update, in the bell only, never as a pop-up. For an update worth telling about: raise
   `NEWS` in `drop.js` to the cache version, and rewrite the entry's text and the page `setNews` in `index.html`.
 
+- **A new version is ready.** After each release, people hear about it in three places:
+  - **A pop-up** in any Drop that was left open, with Update now and Later. It waits while something is being sent or
+    received, or another sheet is open. After Later, it asks again a day later.
+  - **An entry in the bell**, which goes away once the update is done.
+  - **A notification** on devices whose Drop is closed, if notifications are on. `update-notice` looks at the live
+    version every 10 minutes and tells each device that doesn't have it yet, once.
+  - Opening Drop always loads the newest version, so someone who had it closed only sees "Drop is up to date".
+  - The Android app gets the pop-up and the bell entry. Its notification needs words in `Push.java` and a new app version.
+
 ### 9.7 App lock
 Face ID, fingerprint or a PIN. It locks again after more than a minute away. It hides the screen from someone holding
 your phone. It does **not** encrypt what's stored.
@@ -618,13 +628,15 @@ All of them are small and run on Netlify. Stored data uses Netlify Blobs.
 
 | Address | Job | What it can see | How long it keeps it |
 |---|---|---|---|
-| `/api/ping` | Sends a push notification | Push address, sender's id, a count, a type | Not stored by Drop |
+| `/api/ping` | Sends a push notification | Push address, sender's id, a count, a type | Not stored by this one |
 | `/api/mailbox` | One small note per friend pair | Two ids and scrambled text | Until replaced |
 | `/api/near` | Turns a network address into a room name | The address, while answering | Not stored |
 | `/api/turn` | Gives short-lived relay access | Nothing about files | Not stored |
 | `/api/vault` | Keeps the encrypted backup | Scrambled data, time saved | Until deleted |
 | `/api/logins` | Lists and ends logins | Random ids, times, scrambled names | Until logged out |
 | `/api/inbox` | Holds waiting files | Scrambled data, sizes, times | Until collected, 7 days at most |
+| `/api/updates` | Notes which devices want to hear about updates | Push address and Drop version, without a name or Drop id | Until notifications are off, or 90 days without opening Drop |
+| `update-notice` | Sends "a new version is ready" after a release | As above | Runs every 10 minutes |
 | `inbox-sweep` | Daily clean-up of old waiting files | As above | Runs once a day |
 
 The mailbox note is reused for several things at once: the push address, queued files, reactions, requests and the
@@ -713,6 +725,7 @@ to keep Drop open, and location pauses when you leave. Only a native app could c
 | `node tools/test-location.mjs` | When to send a position and what to accept (14 checks) |
 | `node tools/test-notify.mjs` | The words of every notification, in the browser and the Android app |
 | `node tools/test-fit.mjs` | Drop fills the screen of every iPhone size, and nothing in `drop.css` can stop short |
+| `node tools/test-update.mjs` | The version numbers match, and each device hears about an update once |
 
 All passed on v45.
 
@@ -963,7 +976,8 @@ complaints.
 | 27 Dec | `5ffc88c` | The softer violet and neutral greys are back, no more big bright panel; no zooming, and the page fits every screen; how to stop the camera question; What's new, v48 |
 | 27 Dec | `637c18f` | A deep, dark purple instead of the bright one, v49 |
 | 27 Dec | `aa64e76` | One friends list on Home, instead of faces and a list, v50 |
-| 29 Dec | (this one) | Drop fills the whole iPhone screen, no black strip at the bottom; a check for every release, v51 |
+| 29 Dec | `f1e2fda` | Drop fills the whole iPhone screen, no black strip at the bottom; a check for every release, v51 |
+| 29 Dec | (this one) | A pop-up, a bell entry and a notification when a new version is ready, v52 |
 
 ---
 

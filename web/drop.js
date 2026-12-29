@@ -1649,6 +1649,7 @@ async function refreshPush() {
   } catch (e) { myPush = null; pushError = e; }
   renderPush();
   leavePushAddress();
+  updateAddress();
 }
 async function enablePush() {
   try {
@@ -1693,6 +1694,7 @@ function renderPush() {
     btn.hidden = true;
   } else if (Notification.permission === 'granted' && myPush) {
     text.textContent = 'On. You hear from friends even when Drop is closed: files, requests, reactions and shared locations.';
+    if (!window.__app) text.textContent += ' New versions of Drop too.';
     btn.textContent = 'Test';
   } else if (Notification.permission === 'granted' && pushError) {
     text.textContent = "Couldn't turn on: " + pushHelp(pushError);
@@ -5361,6 +5363,7 @@ async function start() {
   takeShared().catch(() => {});
   appNames();
   setTimeout(appUpdate, 2500);
+  updated();
   dispatchEvent(new Event('drop-up')); // the Android app can hand over links and shared files now
 }
 // A Drop code or link opened from outside (the phone's camera, a chat): add the friend or get the files.
@@ -6112,7 +6115,7 @@ function renderNotices() {
     t.append(el('b', '', n.who), el('small', '', n.text), el('small', 'n-time', LOC.ago(Date.now() - n.at)));
     const r = el('span', 'round'); r.append(icon(n.ic));
     main.append(r, t);
-    main.addEventListener('click', () => { $('bellSheet').close(); if (n.go.startsWith('set:')) { openSettings(); setPage(n.go.slice(4)); } else showTab(n.go); });
+    main.addEventListener('click', () => { $('bellSheet').close(); if (n.go === 'update') openUpdate(); else if (n.go.startsWith('set:')) { openSettings(); setPage(n.go.slice(4)); } else showTab(n.go); });
     const x = el('button', 'fy-x', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', `Delete: ${n.who}, ${n.text}`);
     const off = dir => {
       if (li.classList.contains('off')) return;
@@ -6164,6 +6167,84 @@ $('bellClose').addEventListener('click', () => $('bellSheet').close());
 $('bellSheet').addEventListener('click', e => { if (e.target === $('bellSheet')) $('bellSheet').close(); });
 $('bellClear').addEventListener('click', () => { noticesGone.push(...notices.map(n => n.key)); notices = []; noticesSave(); renderBell(); renderNotices(); });
 // ================================================================ end of NOTIFICATIONS
+
+// ================================================================ UPDATES
+// Opening Drop always loads the newest version, but a Drop left open keeps running the old one. So it
+// looks at what the site serves (the cache number in sw.js) when it comes back on screen and every few
+// minutes, and then says so twice: an entry in the bell, and a pop-up. Closed devices with notifications
+// on get a notification from the server (netlify/functions/update-notice.mjs).
+const VERSION = 52; // the same number as CACHE in sw.js
+let newest = VERSION, lookedAt = 0, updWait = null;
+async function lookForUpdate(now = false) {
+  if (!me || document.hidden || navigator.onLine === false || (!now && Date.now() - lookedAt < 60 * 1000)) return;
+  lookedAt = Date.now();
+  let v = 0;
+  try { const r = await fetch('/sw.js', { cache: 'no-store' }); v = r.ok ? Number((/phone-drop-v(\d+)/.exec(await r.text()) || [])[1]) || 0 : 0; } catch (e) { return; }
+  if (v > newest) {
+    if (newest > VERSION) noticeDrop('upd-' + newest); // only the newest
+    newest = v;
+    notice('upd-' + v, '', 'down', 'Tap to update. It only takes a moment.', 'update', 'A new version of Drop is ready');
+  }
+  if (newest > VERSION) offerUpdate(now);
+}
+// Things a reload would cut off: a transfer, a one-time link, received files this browser can't keep
+async function updateBusy() {
+  const over = ['done', 'failed', 'declined', 'cancelled'], all = [...xfers.values()];
+  if (all.some(x => !over.includes(x.state) && !x.queued) || liveShares().length) return true;
+  return all.some(x => x.dir === 'in' && x.state === 'done') && !(await store.usable());
+}
+// The pop-up, once a day at most, and never on top of what someone is doing: then it waits its turn
+async function offerUpdate(now = false) {
+  clearTimeout(updWait);
+  const l = pref('updLater', null);
+  if (newest <= VERSION || $('updSheet').open || (!now && l && l.v === newest && Date.now() - l.at < 24 * 3600e3)) return;
+  const a = document.activeElement, typing = a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.value;
+  if (document.hidden || typing || !$('lockScreen').hidden || !$('scanner').hidden || document.querySelector('dialog[open]') || await updateBusy()) {
+    updWait = setTimeout(() => offerUpdate(now), 10 * 1000); return;
+  }
+  openUpdate();
+}
+async function openUpdate() {
+  if (newest <= VERSION) { toast('Drop is up to date.'); return; }
+  const busy = await updateBusy(), d = $('updSheet');
+  $('updText').textContent = busy ? 'Something is still being sent or received. Update once it\u2019s finished, so nothing is cut off.' : 'Updating only takes a moment. Your friends and files stay.';
+  $('updNow').disabled = busy;
+  if (d.open) return;
+  if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+}
+const updLater = () => setPref('updLater', { v: newest, at: Date.now() });
+for (const id of ['updLater', 'updClose']) $(id).addEventListener('click', () => { updLater(); $('updSheet').close(); });
+$('updSheet').addEventListener('cancel', updLater); // the back button
+$('updNow').addEventListener('click', async () => {
+  if (await updateBusy()) { openUpdate(); return; }
+  $('updNow').disabled = true; $('updNow').textContent = 'Updating\u2026';
+  try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await Promise.race([reg.update(), sleep(3000)]); } catch (e) {}
+  location.reload();
+});
+// On start: say that the update worked, and clear what asked for it
+async function updated() {
+  const was = pref('version', 0); setPref('version', VERSION);
+  if (was && was < VERSION) toast('Drop is up to date.');
+  await noticesReady;
+  for (const n of notices.filter(n => n.key.startsWith('upd-') && Number(n.key.slice(4)) <= VERSION)) noticeDrop(n.key);
+  try { const reg = await navigator.serviceWorker.getRegistration(); for (const n of await reg.getNotifications({ tag: 'drop-update' })) n.close(); } catch (e) {}
+  lookForUpdate();
+}
+// Leave this device's push address, so it hears about updates with Drop closed. Again after each update
+// and once a month. The Android app has no words for it yet: there, the bell and the pop-up do it.
+async function updateAddress() {
+  if (!myPush || window.__app) return;
+  const l = pref('updAddr', null), e = myPush.endpoint.slice(-24);
+  if (l && l.v === VERSION && l.e === e && Date.now() - l.at < 30 * 864e5) return;
+  try {
+    const r = await fetch('/api/updates', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sub: { endpoint: myPush.endpoint, keys: myPush.keys }, v: VERSION }) });
+    if (r.ok) setPref('updAddr', { v: VERSION, e, at: Date.now() });
+  } catch (err) { /* next time */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lookForUpdate(); });
+setInterval(() => lookForUpdate(), 5 * 60 * 1000);
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.t === 'update') setTimeout(() => lookForUpdate(true), 300); });
+// ================================================================ end of UPDATES
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();

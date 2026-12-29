@@ -1,6 +1,6 @@
 // Drop service worker: opens instantly (and offline), lets Drop be installed, shows notifications
 // ("Chirag wants to send you 3 files"), streams saved files on laptops, and receives Share -> Drop.
-const CACHE = 'phone-drop-v51';
+const CACHE = 'phone-drop-v52';
 const SHELL = ['/', '/drop.js', '/drop.css', '/theme-boot.js', '/store-worker.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
   '/vendor/mqtt-lite-1.0.js', '/vendor/qrcode-1.4.4.min.js', '/vendor/jsQR-1.4.0.js'];
@@ -42,7 +42,7 @@ self.addEventListener('fetch', e => {
     .catch(() => caches.match(req)));
 });
 
-// ---- notifications (sent by /api/ping): the push carries only a friend id, a count and a kind
+// ---- notifications (sent by /api/ping, or update-notice after a release): the push carries only a friend id, a count and a kind
 function friendName(id) {
   return new Promise(res => {
     try {
@@ -66,6 +66,7 @@ self.addEventListener('push', e => {
     const name = (await friendName(d.from)) || 'A friend';
     const what = d.count ? `${d.count} ${d.count === 1 ? 'file' : 'files'}` : 'files';
     const body = d.from === 'test' ? 'Notifications work. Friends can now ping this device.'
+      : d.k === 'update' ? 'A new version of Drop is ready. Tap to update.'
       : d.k === 'resume' ? `${name}'s transfer with you is paused. Tap to open Drop and continue.`
       : d.k === 'ready' ? `${name} opened Drop and is ready for the ${what} you queued. Tap to send them now.`
       : d.k === 'react' ? `${name} reacted to the files you sent. Tap to see.`
@@ -75,14 +76,18 @@ self.addEventListener('push', e => {
       : `${name} has something for you. Tap to open Drop.`; // a kind newer than this version
     await self.registration.showNotification('Drop', {
       body, tag: (d.k === 'loc' ? 'drop-loc-' : 'drop-') + (d.from || 'x'), renotify: true, // a location never replaces files on offer
-      icon: '/icons/icon-192.png', badge: '/icons/favicon-32.png', data: { url: '/' },
+      icon: '/icons/icon-192.png', badge: '/icons/favicon-32.png', data: { url: '/', k: d.k },
     });
   })());
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    .then(list => list.length ? list[0].focus() : self.clients.openWindow('/')));
+    .then(list => {
+      if (!list.length) return self.clients.openWindow('/'); // opens the new version by itself
+      if ((e.notification.data || {}).k === 'update') list[0].postMessage({ t: 'update' }); // the page asks to update
+      return list[0].focus();
+    }));
 });
 
 // ---- save a received file of any size (laptops): streamed straight from Drop's storage into

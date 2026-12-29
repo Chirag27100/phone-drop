@@ -213,7 +213,7 @@
     <button class="iconbtn" id="bellClose" aria-label="Close" autofocus>×</button>
   </div>
   <ul class="notices" id="bellList"></ul>
-  <p class="empty bell-empty" id="bellEmpty">You're all caught up. Files, requests, reactions, shared locations and new logins show up here.</p>
+  <p class="empty bell-empty" id="bellEmpty">You're all caught up. Files, requests, reactions, shared locations, new logins and updates show up here.</p>
   <p class="hint center" id="bellHint" hidden>Slide one off to delete it.</p>
 </dialog>
 
@@ -658,6 +658,19 @@
   </div>
   <p class="hint">Your browser then asks to let Drop use your location. That's only so Drop can read where you are and send it, encrypted, to them. You can stop at any time from the bar at the top.</p>
   <p class="hint" id="locLimit"></p>
+</dialog>
+
+<!-- A new version of Drop is on the site, and this page still runs the old one -->
+<dialog class="sheet" id="updSheet" aria-labelledby="updTitle">
+  <div class="sheet-head">
+    <h2 id="updTitle">A new version is ready</h2>
+    <button class="iconbtn" id="updClose" aria-label="Close">×</button>
+  </div>
+  <p class="hint" id="updText"></p>
+  <div class="sheet-actions">
+    <button class="btn" id="updNow" type="button">Update now</button>
+    <button class="btn quiet" id="updLater" type="button">Later</button>
+  </div>
 </dialog>
 
 <!-- The Android app: a newer one to install -->
